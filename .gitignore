@@ -4,3 +4,5 @@ results/raw/*.jsonl
 *.safetensors
 *.bin
 .env
+__pycache__/
+*.pyc
