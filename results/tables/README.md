@@ -47,14 +47,31 @@ name the checkpoint). Our numbers are filled by Member 1's runs and scored with
 
 ## Prompt overlap note
 
-Test questions that also appear in the few-shot prompts (text-match, verified by
-`scripts/check_prompt_overlap.py`):
+Test questions that also appear in the few-shot prompts. Verified by
+`scripts/check_prompt_overlap.py`, which does **exact substring matching** on
+lower-cased, punctuation-stripped, whitespace-collapsed text. TabMWP questions
+have their loader-added `"Please select from the following options: [...]"`
+suffix stripped before matching, since that suffix is not present in the prompt
+files.
 
 | Dataset | Overlapping questions | With overlap (main score) | Without overlap |
 |---|---|---|---|
-| GSM8K | 9 | (fill after runs) | (fill after runs) |
+| GSM8K | 7 | (fill after runs) | (fill after runs) |
 | SVAMP | 3 | (fill after runs) | (fill after runs) |
 | TabMWP | 3 | (fill after runs) | (fill after runs) |
 
-We keep these questions in the main score (comparable to the paper) and also
-report overlap-removed accuracy as a robustness check.
+**Overlap IDs:**
+
+- **GSM8K (7):** 0, 1, 2, 4, 5, 19, 97
+- **SVAMP (3):** 501, 507, 790
+- **TabMWP (3):** 0, 1, 624
+
+> **Discrepancy vs `reports/reproduction_notes.md`:** that note reports 9 / 3 / 3
+> overlaps; our exact-substring method finds 7 / 3 / 3. The GSM8K difference is
+> likely due to matcher strictness - word-overlap or manual checking catches
+> near-matches (formatting variations) or false positives (bag-of-words matches
+> where words are scattered across prompts but the question itself is not
+> contiguous). We use the exact method as our conservative, reproducible primary
+> count. Regardless of the exact number, keeping overlapping test questions makes
+> our numbers directly comparable to the paper; we also report overlap-removed
+> accuracy as a robustness check.
