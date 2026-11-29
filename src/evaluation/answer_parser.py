@@ -35,3 +35,32 @@ def tabmwp_equal(pred, gold):
     if pred is None or gold is None:
         return False
     return finqa_equal(str(pred).strip().lower(), str(gold).strip().lower())
+
+import re
+_FRACTION = re.compile(r"\s*(-?\d+)\s*/\s*(\d+)\s*")
+
+def _to_number(x):
+    """'22/81' -> 0.2716..., '1,000' -> 1000.0, numbers stay numbers, other text -> None."""
+    if isinstance(x, bool) or x is None:
+        return None
+    if isinstance(x, (int, float)):
+        return float(x)
+    s = str(x).replace(",", "").replace("$", "").strip()
+    m = _FRACTION.fullmatch(s)
+    if m and float(m.group(2)) != 0:
+        return float(m.group(1)) / float(m.group(2))
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+def answers_match(pred, gt, dataset):
+    """finqa_equal for GSM8K/SVAMP (unchanged). TabMWP: fractions as numbers, text case-insensitive."""
+    if dataset != "tabmwp":
+        return finqa_equal(pred, gt)
+    if pred is None:
+        return False
+    p, g = _to_number(pred), _to_number(gt)
+    if p is not None and g is not None:
+        return finqa_equal(p, g)
+    return str(pred).strip().lower() == str(gt).strip().lower()

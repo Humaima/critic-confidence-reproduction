@@ -20,17 +20,20 @@ def _download(name):
     path = DATA_DIR / f"{name}.json"
     if not path.exists():
         print(f"Downloading {name} -> {path}")
-        urllib.request.urlretrieve(URLS[name], path)
+        tmp = path.with_suffix(".part")          # a failed download never leaves a bad cached file
+        urllib.request.urlretrieve(URLS[name], tmp)
+        tmp.replace(path)
     return path
 
 
+# encoding="utf-8": the Windows default codepage turns "°C" into "Â°C" in TabMWP tables
 def _load_jsonl(path):
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
 def _load_json(path):
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -77,24 +80,20 @@ def _svamp(path):
 
 def _tabmwp(path):
     data = _load_json(path)
-    if isinstance(data, dict):
-        # PromptPG stores problems as {problem_id: {fields...}}
-        # Some mirrors wrap it as {"data": [...]}
-        if isinstance(data.get("data"), list):
-            rows = data["data"]
-        else:
-            rows = list(data.values())
+    # PromptPG stores problems as {problem_id: {fields...}}; some mirrors use {"data": [...]} or a list
+    if isinstance(data, dict) and not isinstance(data.get("data"), list):
+        rows = list(data.items())
     else:
-        rows = data
+        rows = list(enumerate(data["data"] if isinstance(data, dict) else data))
 
     out = []
-    for i, ex in enumerate(rows):
+    for pid, ex in rows:
         if not isinstance(ex, dict):
             continue
         q = ex.get("question", "")
         choices = ex.get("choices")
         if choices:
-            q += " Please select from the following options: " + str(choices)
+            q += " Choose from the the options: " + str(choices)      # same wording as prompts/tabmwp/*.md
         table = ex.get("table", "")
         if isinstance(table, list):
             table = "\n".join(
@@ -102,7 +101,7 @@ def _tabmwp(path):
                 for r in table
             )
         out.append({
-            "id": ex.get("id") or f"tabmwp_{i}",
+            "id": f"tabmwp_{ex.get('id') or pid}",   # PromptPG problem id, traceable to the source file
             "question": q,
             "gt": _floatify_ans(ex.get("answer")),
             "table": table,
