@@ -6,17 +6,24 @@ What every method needs:
   llm.option_logprobs(prompt, ["A", "B", "C", "D"])                -> {"A": logp, ...}  (Phase 5)
 
 generate_batch runs several prompts in one forward pass (left padding), which is
-several times faster on a T4. If a batch does not fit in GPU memory it is split
-in half automatically, so a too-large batch_size slows down but never crashes.
+several times faster on a T4. Memory safety:
+  - max_batch_tokens caps batch_size x (longest prompt + max_new_tokens), the size of
+    the KV cache (~0.5 MB per token for LLaMA-2-7B). 10000 suits a T4 with a 4-bit model.
+  - if a batch still runs out of memory, GPU memory is freed and the batch is split in
+    half; the smaller size is remembered for the rest of the run.
 """
+import gc
+
 import torch
 
 MAX_CONTEXT = 4096  # LLaMA-2 context length
 
 
 class HFModel:
-    def __init__(self, model, tokenizer, seed: int = 0):
+    def __init__(self, model, tokenizer, seed: int = 0, max_batch_tokens: int = None):
         self.model, self.tok = model, tokenizer
+        self.max_batch_tokens = max_batch_tokens   # None = no token cap
+        self.max_batch = None                      # learned after an out-of-memory error
         if self.tok.pad_token is None:
             self.tok.pad_token = self.tok.unk_token
         self.tok.padding_side = "left"
@@ -36,16 +43,36 @@ class HFModel:
         return self.generate_batch([prompt], max_new_tokens, temperature, stop)[0]
 
     def generate_batch(self, prompts, max_new_tokens: int = 400, temperature: float = 0.0, stop=None):
+        results = []
+        for chunk in self._chunks(list(prompts), max_new_tokens):
+            results.extend(self._generate_safe(chunk, max_new_tokens, temperature, stop))
+        return results
+
+    def _chunks(self, prompts, max_new_tokens):
+        """Split prompts so each chunk fits the token cap and the learned batch limit."""
+        size = len(prompts)
+        if self.max_batch:
+            size = min(size, self.max_batch)
+        if self.max_batch_tokens:
+            longest = max(len(self.tok(p).input_ids) for p in prompts)
+            size = min(size, max(1, self.max_batch_tokens // (longest + max_new_tokens)))
+        return [prompts[i:i + size] for i in range(0, len(prompts), size)]
+
+    def _generate_safe(self, prompts, max_new_tokens, temperature, stop):
         try:
             return self._generate_batch(prompts, max_new_tokens, temperature, stop)
         except torch.cuda.OutOfMemoryError:
             if len(prompts) == 1:
                 raise
-            torch.cuda.empty_cache()
-            half = len(prompts) // 2
-            print(f"OOM with batch {len(prompts)}: splitting into {half} + {len(prompts) - half}")
-            return (self.generate_batch(prompts[:half], max_new_tokens, temperature, stop)
-                    + self.generate_batch(prompts[half:], max_new_tokens, temperature, stop))
+        # Retry OUTSIDE the except block: inside it, the traceback still holds the failed
+        # attempt's GPU tensors, so the retry would run out of memory too.
+        gc.collect()
+        torch.cuda.empty_cache()
+        half = (len(prompts) + 1) // 2                       # 3 -> 2 + 1, 8 -> 4 + 4
+        self.max_batch = min(half, self.max_batch or half)   # never raise a learned limit
+        print(f"Out of GPU memory with batch {len(prompts)}: using batch {half} from now on")
+        return (self._generate_safe(prompts[:half], max_new_tokens, temperature, stop)
+                + self._generate_safe(prompts[half:], max_new_tokens, temperature, stop))
 
     @torch.no_grad()
     def _generate_batch(self, prompts, max_new_tokens, temperature, stop):
