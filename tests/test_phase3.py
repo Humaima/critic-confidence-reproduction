@@ -55,3 +55,34 @@ def test_run_baseline_direct_parses_last_number(tmp_path):
     out = run_baseline(FakeLLM("so the answer is 1,250."), "svamp", samples, "direct",
                        out_path=str(tmp_path / "direct.jsonl"))
     assert all(json.loads(l)["pred"] == 1250.0 for l in open(out))
+
+
+class FakeBatchLLM(FakeLLM):
+    """Like FakeLLM but with generate_batch, and records the batch sizes it was called with."""
+    def __init__(self, text):
+        super().__init__(text)
+        self.batch_sizes = []
+
+    def generate_batch(self, prompts, max_new_tokens=400, temperature=0.0, stop=None):
+        self.batch_sizes.append(len(prompts))
+        return [self.generate(p, max_new_tokens, temperature, stop) for p in prompts]
+
+
+def test_run_baseline_batches(tmp_path):
+    samples = load_dataset("gsm8k", "test", n=10)
+    llm = FakeBatchLLM("answer = 18")
+    run_baseline(llm, "gsm8k", samples, "pot", out_path=str(tmp_path / "pot.jsonl"), batch_size=4)
+    assert llm.batch_sizes == [4, 4, 2]
+
+
+def test_run_baseline_resumes_after_interruption(tmp_path):
+    out = tmp_path / "pot.jsonl"
+    samples = load_dataset("gsm8k", "test", n=10)
+    run_baseline(FakeBatchLLM("answer = 18"), "gsm8k", samples[:6], "pot", out_path=str(out))
+    with open(out, "a") as f:
+        f.write('{"id": "half-written')            # simulate a crash mid-write
+    llm = FakeBatchLLM("answer = 18")
+    run_baseline(llm, "gsm8k", samples, "pot", out_path=str(out), batch_size=8)
+    rows = [json.loads(l) for l in open(out)]
+    assert len(llm.prompts) == 4                   # only the 4 missing questions were generated
+    assert sorted(r["id"] for r in rows) == sorted(s["id"] for s in samples)
