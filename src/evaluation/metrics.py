@@ -14,7 +14,7 @@ where pred is the sequence of predictions across iterations.
 import json
 import sys
 
-from src.evaluation.answer_parser import normalize_answer, finqa_equal
+from src.evaluation.answer_parser import answers_match, normalize_answer
 
 
 def per_iteration_correct(sample, oracle=False):
@@ -34,7 +34,8 @@ def per_iteration_correct(sample, oracle=False):
     preds = []
     for p in preds_raw:
         preds.append(preds[-1] if (p is None and preds) else p)
-    correct = [finqa_equal(p, sample["gt"]) for p in preds]
+    dataset = str(sample.get("id", "")).split("_")[0]           # ids look like "tabmwp_17"
+    correct = [answers_match(p, sample["gt"], dataset) for p in preds]
     if oracle:
         stop = next((i for i, c in enumerate(correct) if c), None)
     else:

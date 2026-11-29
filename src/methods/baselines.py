@@ -14,7 +14,7 @@ import time
 
 from tqdm import tqdm
 
-from src.evaluation.answer_parser import finqa_equal, floatify_ans, normalize_answer
+from src.evaluation.answer_parser import answers_match, floatify_ans, normalize_answer
 from src.methods.prompts import build_initial_prompt
 from src.tools.python_interpreter import safe_execute
 
@@ -68,9 +68,12 @@ def run_baseline(llm, dataset_name, samples, method="pot", out_path=None, batch_
                     ans, report = safe_execute(text)
                     record.update(code=[text], report=report, pred=floatify_ans(ans), tool_calls=1)
                 else:
-                    record.update(raw_output=text, pred=normalize_answer(text.strip()), tool_calls=0)
+                    pred = normalize_answer(text.strip())
+                    if pred is None and dataset_name == "tabmwp":   # text answers like "surplus"
+                        pred = text.strip().split("\n")[0]
+                    record.update(raw_output=text, pred=pred, tool_calls=0)
                 record["latency_s"] = round(per_question, 2)
-                record["is_correct"] = finqa_equal(record["pred"], sample["gt"])
+                record["is_correct"] = answers_match(record["pred"], sample["gt"], dataset_name)
                 writer.write(json.dumps(record) + "\n")
             writer.flush()                     # one batch saved at a time
             bar.update(len(batch))
