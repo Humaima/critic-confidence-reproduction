@@ -29,6 +29,10 @@ class HFModel:
         self.tok.padding_side = "left"
         torch.manual_seed(seed)  # once per run, so sampled corrections are reproducible
 
+    def count_tokens(self, text: str) -> int:
+        """Prompt length in tokens (used to keep prompts inside the 4,096-token limit)."""
+        return len(self.tok(text).input_ids)
+
     @staticmethod
     def _truncate_at_stop(text, stop):
         cut = len(text)

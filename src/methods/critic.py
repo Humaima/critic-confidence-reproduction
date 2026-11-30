@@ -9,14 +9,20 @@ Port of CRITIC/src/program/critic.py (official run script: scripts/run_program_c
   - use_tool=False (E3) removes the "Execution:" and "Output:" lines; code is still run for scoring
 Additions (do not change results):
   - batched: several questions per model call (llm.generate_batch)
-  - early_stop: a question stops once its answer is the same 3 times in a row, the same
-    stop rule metrics.py applies afterwards; the remaining rounds are filled with the
-    stopped answer, so CRITIC accuracy is unchanged. Only the CRITIC* oracle (which may use
-    rounds after the stop) can come out lower. Set early_stop=False for full 4-round runs.
+  - all 4 rounds are always run (early_stop=False, the default), exactly like the repo, so
+    CRITIC* (oracle) can use every round. early_stop=True stops a question once its answer is
+    the same 3 times in a row: CRITIC accuracy is unchanged but CRITIC* can come out lower.
+    Use it only for quick checks (e.g. Phase 5 threshold tuning), never for reported numbers.
   - resume: re-running with the same out_path skips questions already saved.
+  - fit to 4,096 tokens: LLaMA-2 reads at most 4,096 tokens, and its tokenizer needs more tokens
+    than GPT-3's for the same text, so some GSM8K prompts leave too little room for the
+    500-token critique or the 400-token program. Then whole few-shot examples are dropped from
+    the start of the prompt (never cut in the middle) until the answer fits. The number dropped
+    is saved per question in "examples_dropped" and reported by scripts/summarize_critic.py.
 """
 import json
 import os
+import re
 import time
 
 from tqdm import tqdm
@@ -28,6 +34,22 @@ from src.tools.python_interpreter import safe_execute
 
 STOP_CRITIQUE = ["Here's", "---"]
 STOP_CODE = ["```", "---"]
+MAX_CONTEXT = 4096
+CRITIQUE_TOKENS, CODE_TOKENS = 500, 400
+
+
+def fit_prompt(llm, prompt, rest, max_new_tokens):
+    """Return (prompt + rest, examples dropped). Drops few-shot examples (separated by '---' lines)
+    from the start only if prompt + rest + max_new_tokens would not fit in MAX_CONTEXT."""
+    if not hasattr(llm, "count_tokens") or llm.count_tokens(prompt + rest) + max_new_tokens <= MAX_CONTEXT:
+        return prompt + rest, 0
+    examples = [e.strip() for e in re.split(r"^---$", prompt, flags=re.M) if e.strip()]
+    trimmed = prompt
+    for dropped in range(1, len(examples)):
+        trimmed = "\n\n---\n\n".join(examples[dropped:]) + "\n\n---\n\n"
+        if llm.count_tokens(trimmed + rest) + max_new_tokens <= MAX_CONTEXT:
+            return trimmed + rest, dropped
+    return trimmed + rest, max(len(examples) - 1, 0)   # keep at least one example
 
 
 def carried(preds):
@@ -52,6 +74,7 @@ def _start_state(sample):
     s["critiques"] = []
     s["corrected"] = []                    # per round: did the model propose different code?
     s["stopped_at"] = None
+    s["examples_dropped"] = []             # per round: few-shot examples removed to fit 4,096 tokens
     s.setdefault("tokens", 0)
     s.setdefault("tool_calls", 1)
     return s
@@ -78,7 +101,7 @@ def _gen(llm, prompts, max_new_tokens, temperature, stop):
     return [llm.generate(p, max_new_tokens=max_new_tokens, temperature=temperature, stop=stop) for p in prompts]
 
 
-def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.5, early_stop=True):
+def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.5, early_stop=False):
     """Run CRITIC on a list of PoT records, all rounds of a batch together."""
     states = [_start_state(s) for s in samples]
     for itr in range(1, max_iter + 1):
@@ -88,17 +111,20 @@ def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.
         ctx = [build_context(s, use_tool) for s in active]
 
         # 1. critique the latest program
-        critiques = _gen(llm, [prompt + c for c, _ in ctx], 500, temperature, STOP_CRITIQUE)
+        fitted = [fit_prompt(llm, prompt, c, CRITIQUE_TOKENS) for c, _ in ctx]
+        critiques = _gen(llm, [p for p, _ in fitted], CRITIQUE_TOKENS, temperature, STOP_CRITIQUE)
         code_prompts = []
-        for s, (c, _), (crit, n_in, n_out) in zip(active, ctx, critiques):
+        for s, (c, _), (_, d1), (crit, n_in, n_out) in zip(active, ctx, fitted, critiques):
             s["tokens"] += n_in + n_out
             if crit and not crit.endswith("\n"):
                 crit += "\n"
             s["critiques"].append(crit)
-            code_prompts.append(prompt + c + crit + "Here's a better solution:\n```python\n")
+            p, d2 = fit_prompt(llm, prompt, c + crit + "Here's a better solution:\n```python\n", CODE_TOKENS)
+            code_prompts.append(p)
+            s["examples_dropped"].append(max(d1, d2))
 
         # 2. write a new program and run it
-        codes = _gen(llm, code_prompts, 400, temperature, STOP_CODE)
+        codes = _gen(llm, code_prompts, CODE_TOKENS, temperature, STOP_CODE)
         for s, (_, base_idx), (code, n_in, n_out) in zip(active, ctx, codes):
             s["tokens"] += n_in + n_out
             code = code.strip()
@@ -121,7 +147,7 @@ def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.
 
 
 def run_critic(llm, dataset_name, pot_file, out_path, use_tool=True, max_iter=4, temperature=0.5,
-               batch_size=4, early_stop=True, n=-1):
+               batch_size=4, early_stop=False, n=-1):
     """Read Phase 3 PoT records, run CRITIC, append one record per question to out_path."""
     critic_type = "critic" if use_tool else "critic_no-tool"
     prompt = load_prompt(dataset_name, critic_type)

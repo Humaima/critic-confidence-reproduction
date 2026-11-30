@@ -62,7 +62,7 @@ def test_no_tool_hides_execution_feedback():
 
 def test_fixes_answer_and_stops_early():
     llm = ScriptedLLM({"apples": ["answer = 3 * 4"]})
-    [r] = critic_batch(llm, PROMPT, [pot("gsm8k_1", "apples", "answer = 3 + 4", 7.0, 12.0)])
+    [r] = critic_batch(llm, PROMPT, [pot("gsm8k_1", "apples", "answer = 3 + 4", 7.0, 12.0)], early_stop=True)
     assert r["pred"] == [7.0, 12.0, 12.0, 12.0, 12.0]
     assert r["stopped_at"] == 3 and len(r["corrected"]) == 3          # round 4 skipped
     assert r["corrected"] == [True, False, False]                     # same code again = no correction
@@ -96,7 +96,7 @@ def test_batch_shrinks_as_questions_stop():
     scripts = {"apples": ["answer = 12"], "pears": ["answer = 1", "answer = 2", "answer = 3", "answer = 4"]}
     llm = ScriptedLLM(scripts)
     critic_batch(llm, PROMPT, [pot("gsm8k_1", "apples", "answer = 7", 7.0, 12.0),
-                               pot("gsm8k_2", "pears", "answer = 0", 0.0, 4.0)])
+                               pot("gsm8k_2", "pears", "answer = 0", 0.0, 4.0)], early_stop=True)
     # rounds 1-3: both questions (critique + code calls); round 4: only pears
     assert llm.batch_sizes == [2, 2, 2, 2, 2, 2, 1, 1]
 
@@ -114,10 +114,82 @@ def test_run_critic_writes_and_resumes(tmp_path):
     assert [r["id"] for r in rows] == [f"gsm8k_{i}" for i in range(5)]
     assert all(r["pred"] == [1.0, 2.0, 2.0, 2.0, 2.0] for r in rows)
     assert all(k in rows[0] for k in ("critiques", "corrected", "is_correct_initial", "latency_s"))
-    assert len(llm.critique_prompts) == 2 * 3            # only the 2 new questions, 3 rounds each
+    assert len(llm.critique_prompts) == 2 * 4            # only the 2 new questions, all 4 rounds each
     assert summarize(rows)["final_accuracy"] == 100.0
 
 
 def test_has_stopped_uses_carried_answers():
     assert has_stopped([5.0, None, 5.0])                   # None counts as the previous answer
     assert not has_stopped([5.0, 6.0, 6.0])
+
+
+class CharCounter:
+    """Fake tokenizer: 1 token per 4 characters."""
+    def count_tokens(self, text):
+        return len(text) // 4
+
+
+def test_fit_prompt_keeps_prompt_when_it_fits():
+    from src.methods.critic import fit_prompt
+    text, dropped = fit_prompt(CharCounter(), PROMPT, "Question: short\n", 500)
+    assert dropped == 0 and text == PROMPT + "Question: short\n"
+
+
+def test_fit_prompt_drops_whole_examples_from_the_start():
+    from src.methods.critic import fit_prompt
+    long_rest = "Question: " + "x" * 6000 + "\n"            # ~1,500 fake tokens of question and code
+    text, dropped = fit_prompt(CharCounter(), PROMPT, long_rest, 500)
+    assert dropped >= 1
+    assert CharCounter().count_tokens(text) + 500 <= 4096
+    assert text.startswith("Question: ") and text.endswith(long_rest)   # starts at a whole example
+    assert "Janet hires six employees" not in text                     # example 1 removed first
+    assert "Tommy is making 12 loaves" in text                          # last example kept
+
+
+def test_trimming_is_recorded_per_round():
+    class CountingLLM(ScriptedLLM, CharCounter):
+        pass
+    llm = CountingLLM({"apples": ["answer = 12"]})
+    long_q = pot("gsm8k_1", "apples" + " z" * 3000, "answer = 7", 7.0, 12.0)   # very long question
+    [r] = critic_batch(llm, PROMPT, [long_q])
+    assert len(r["examples_dropped"]) == len(r["corrected"]) and all(d >= 1 for d in r["examples_dropped"])
+    assert summarize([r])["rounds_with_trimmed_prompt_%"] == 100.0
+
+
+# ---- CRITIC / CRITIC* exactly as the repo's evaluate.py ----
+from src.evaluation.critic_eval import get_metrics, score_sample
+
+
+def test_default_runs_all_four_rounds_like_the_repo():
+    llm = ScriptedLLM({"apples": ["answer = 3 * 4"]})
+    [r] = critic_batch(llm, PROMPT, [pot("gsm8k_1", "apples", "answer = 3 + 4", 7.0, 12.0)])
+    assert r["stopped_at"] is None and len(r["corrected"]) == 4 and len(llm.critique_prompts) == 4
+
+
+def test_critic_stop_rule_matches_repo():
+    # answers 5, 7, 7, 7, 5 with gold 5: stop at round 3 (7 three times) -> wrong from round 1 on
+    assert score_sample({"id": "gsm8k_0", "pred": [5, 7, 7, 7, 5], "gt": 5}) == [True, False, False, False, False]
+    # a crash (None) reuses the previous answer, so 6, None, 6 counts as three 6s
+    assert score_sample({"id": "gsm8k_0", "pred": [6, None, 6, 8, 8], "gt": 8}) == [False] * 5
+
+
+def test_oracle_uses_later_rounds_like_the_repo():
+    # wrong, wrong, wrong, then right in round 3: CRITIC stops at round 2, CRITIC* finds round 3
+    s = {"id": "gsm8k_0", "pred": [4, 4, 4, 9, 9], "gt": 9}
+    assert score_sample(s) == [False] * 5
+    assert score_sample(s, oracle=True) == [False, False, False, True, True]
+
+
+def test_get_metrics_is_percent_correct_per_round():
+    rows = [{"id": "gsm8k_0", "pred": [1, 2, 2, 2, 2], "gt": 2.0},
+            {"id": "gsm8k_1", "pred": [3, 3, 3, 3, 3], "gt": 3.0}]
+    assert get_metrics(rows) == [50.0, 100.0, 100.0, 100.0, 100.0]
+
+
+def test_critic_eval_agrees_with_member2_metrics():
+    from src.evaluation.metrics import per_iteration_correct
+    rows = [{"id": "gsm8k_0", "pred": p, "gt": 5.0} for p in
+            ([5, 7, 7, 7, 5], [1, None, 5, 5, 5], [5, 5, 5, 5, 5], [2, 3, 4, 5, 6])]
+    for r in rows:
+        assert score_sample(r) == per_iteration_correct(r)
+        assert score_sample(r, oracle=True) == per_iteration_correct(r, oracle=True)

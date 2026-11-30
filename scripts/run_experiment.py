@@ -31,7 +31,8 @@ def main():
     ap.add_argument("--temperature", type=float, default=0.5)
     ap.add_argument("--batch_size", type=int, default=4)
     ap.add_argument("--max_batch_tokens", type=int, default=10000)
-    ap.add_argument("--no_early_stop", action="store_true", help="always run all 4 rounds")
+    ap.add_argument("--early_stop", action="store_true",
+                    help="stop a question once its answer repeats 3 times (faster; CRITIC* not comparable)")
     ap.add_argument("--load_in_4bit", action="store_true")
     args = ap.parse_args()
 
@@ -64,7 +65,7 @@ def main():
         run_critic(llm, args.dataset, args.pot_file, out_path,
                    use_tool=(args.method == "critic"), max_iter=args.max_iter,
                    temperature=args.temperature, batch_size=args.batch_size,
-                   early_stop=not args.no_early_stop, n=args.n)
+                   early_stop=args.early_stop, n=args.n)
         print_summary(out_path)
 
 

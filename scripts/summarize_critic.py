@@ -7,12 +7,12 @@ Per file it prints:
   - accuracy after each round (round 0 = the PoT answer), CRITIC and CRITIC* (oracle)
   - the four transitions initial -> final, correction success rate, regression rate
   - cost: tool calls, tokens, seconds per question, rounds actually run
-Scoring uses metrics.per_iteration_correct, i.e. the official stop rule and answers_match.
+Scoring uses src/evaluation/critic_eval.py, a line-by-line port of the CRITIC repo's evaluate.py.
 """
 import json
 import sys
 
-from src.evaluation.metrics import per_iteration_correct
+from src.evaluation.critic_eval import get_metrics, score_sample
 
 
 def load(path):
@@ -22,11 +22,9 @@ def load(path):
 
 def summarize(rows):
     n = len(rows)
-    critic = [per_iteration_correct(r) for r in rows]
-    oracle = [per_iteration_correct(r, oracle=True) for r in rows]
-    rounds = len(critic[0])
-    acc = [round(100 * sum(c[i] for c in critic) / n, 1) for i in range(rounds)]
-    acc_oracle = [round(100 * sum(c[i] for c in oracle) / n, 1) for i in range(rounds)]
+    critic = [score_sample(r) for r in rows]
+    acc = get_metrics(rows, oracle=False)               # CRITIC, as the repo prints it
+    acc_oracle = get_metrics(rows, oracle=True)         # CRITIC (oracle) = CRITIC*
 
     rr = sum(c[0] and c[-1] for c in critic)
     rw = sum(c[0] and not c[-1] for c in critic)
@@ -48,6 +46,8 @@ def summarize(rows):
         "avg_tool_calls": round(sum(r.get("tool_calls", 0) for r in rows) / n, 2),
         "avg_tokens": round(sum(r.get("tokens", 0) for r in rows) / n),
         "sec_per_question": round(sum(r.get("latency_s", 0) for r in rows) / n, 1),
+        "rounds_with_trimmed_prompt_%": round(
+            100 * sum(d > 0 for r in rows for d in r.get("examples_dropped", [])) / max(sum(ran), 1), 1),
     }
 
 
@@ -63,6 +63,7 @@ def print_summary(path):
     print(f"  correction success {s['correction_success_rate']}% | regression {s['regression_rate']}%")
     print(f"  rounds run {s['avg_rounds_run']} | code changed in {s['code_changed_%_of_rounds']}% of rounds | "
           f"tool calls {s['avg_tool_calls']} | tokens {s['avg_tokens']} | {s['sec_per_question']} s/question")
+    print(f"  prompt trimmed to fit 4,096 tokens in {s['rounds_with_trimmed_prompt_%']}% of rounds")
     return s
 
 
