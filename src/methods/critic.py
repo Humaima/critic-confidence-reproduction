@@ -1,0 +1,155 @@
+"""E3 CRITIC without tool and E4 CRITIC (Phase 4, Member 1).
+
+Port of CRITIC/src/program/critic.py (official run script: scripts/run_program_critic.sh):
+  - starts from a PoT results file (greedy initial programs, Phase 3)
+  - max_iter = 4 corrections, sampling temperature 0.5
+  - critique: 500 tokens, stop ["Here's", "---"]; new code: 400 tokens, stop ["```", "---"]
+  - criticise the latest program whose answer is not None (base_idx)
+  - if the new code equals the old code, keep the old code/report/answer
+  - use_tool=False (E3) removes the "Execution:" and "Output:" lines; code is still run for scoring
+Additions (do not change results):
+  - batched: several questions per model call (llm.generate_batch)
+  - early_stop: a question stops once its answer is the same 3 times in a row, the same
+    stop rule metrics.py applies afterwards; the remaining rounds are filled with the
+    stopped answer, so CRITIC accuracy is unchanged. Only the CRITIC* oracle (which may use
+    rounds after the stop) can come out lower. Set early_stop=False for full 4-round runs.
+  - resume: re-running with the same out_path skips questions already saved.
+"""
+import json
+import os
+import time
+
+from tqdm import tqdm
+
+from src.evaluation.answer_parser import answers_match, floatify_ans, remove_comment
+from src.methods.baselines import load_done
+from src.methods.prompts import load_prompt, question_block
+from src.tools.python_interpreter import safe_execute
+
+STOP_CRITIQUE = ["Here's", "---"]
+STOP_CODE = ["```", "---"]
+
+
+def carried(preds):
+    """None (crashed) answers reuse the previous answer, exactly as metrics.py scores them."""
+    out = []
+    for p in preds:
+        out.append(out[-1] if (p is None and out) else p)
+    return out
+
+
+def has_stopped(preds):
+    c = carried(preds)
+    return len(c) >= 3 and c[-1] == c[-2] == c[-3]
+
+
+def _start_state(sample):
+    """Turn a PoT record into a CRITIC record: pred/report become per-round lists."""
+    s = dict(sample)
+    s["code"] = list(s["code"])
+    s["report"] = s["report"] if isinstance(s["report"], list) else [s["report"]]
+    s["pred"] = s["pred"] if isinstance(s["pred"], list) else [s["pred"]]
+    s["critiques"] = []
+    s["corrected"] = []                    # per round: did the model propose different code?
+    s["stopped_at"] = None
+    s.setdefault("tokens", 0)
+    s.setdefault("tool_calls", 1)
+    return s
+
+
+def build_context(s, use_tool):
+    """Same text as the original critic.py, with the table first for TabMWP."""
+    base_idx = len(s["pred"]) - 1
+    while base_idx > 0 and s["pred"][base_idx] is None:
+        base_idx -= 1
+    previous_code = remove_comment(s["code"][base_idx])
+    context = question_block(s, for_critic=True)
+    context += f"```python\n{previous_code}\n```\n"
+    if use_tool:
+        context += f"Execution: {s['report'][base_idx]}\n"
+        context += f"Output: answer = {floatify_ans(s['pred'][base_idx])}\n"
+    context += "\nWhat's the problem with the above code?\n\n"
+    return context, base_idx
+
+
+def _gen(llm, prompts, max_new_tokens, temperature, stop):
+    if hasattr(llm, "generate_batch"):
+        return llm.generate_batch(prompts, max_new_tokens=max_new_tokens, temperature=temperature, stop=stop)
+    return [llm.generate(p, max_new_tokens=max_new_tokens, temperature=temperature, stop=stop) for p in prompts]
+
+
+def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.5, early_stop=True):
+    """Run CRITIC on a list of PoT records, all rounds of a batch together."""
+    states = [_start_state(s) for s in samples]
+    for itr in range(1, max_iter + 1):
+        active = [s for s in states if s["stopped_at"] is None]
+        if not active:
+            break
+        ctx = [build_context(s, use_tool) for s in active]
+
+        # 1. critique the latest program
+        critiques = _gen(llm, [prompt + c for c, _ in ctx], 500, temperature, STOP_CRITIQUE)
+        code_prompts = []
+        for s, (c, _), (crit, n_in, n_out) in zip(active, ctx, critiques):
+            s["tokens"] += n_in + n_out
+            if crit and not crit.endswith("\n"):
+                crit += "\n"
+            s["critiques"].append(crit)
+            code_prompts.append(prompt + c + crit + "Here's a better solution:\n```python\n")
+
+        # 2. write a new program and run it
+        codes = _gen(llm, code_prompts, 400, temperature, STOP_CODE)
+        for s, (_, base_idx), (code, n_in, n_out) in zip(active, ctx, codes):
+            s["tokens"] += n_in + n_out
+            code = code.strip()
+            pred, report = safe_execute(code)
+            s["tool_calls"] += 1
+            pred = floatify_ans(pred)
+            corrected = code != s["code"][base_idx].strip()
+            if not corrected:                                    # no correction proposed
+                code, report, pred = s["code"][base_idx], s["report"][base_idx], s["pred"][base_idx]
+            s["code"].append(code); s["report"].append(report); s["pred"].append(pred)
+            s["corrected"].append(corrected)
+            if early_stop and has_stopped(s["pred"]):
+                s["stopped_at"] = itr
+
+    for s in states:                      # fill skipped rounds so every record has max_iter + 1 answers
+        last = carried(s["pred"])[-1]
+        while len(s["pred"]) < max_iter + 1:
+            s["code"].append(s["code"][-1]); s["report"].append(s["report"][-1]); s["pred"].append(last)
+    return states
+
+
+def run_critic(llm, dataset_name, pot_file, out_path, use_tool=True, max_iter=4, temperature=0.5,
+               batch_size=4, early_stop=True, n=-1):
+    """Read Phase 3 PoT records, run CRITIC, append one record per question to out_path."""
+    critic_type = "critic" if use_tool else "critic_no-tool"
+    prompt = load_prompt(dataset_name, critic_type)
+    with open(pot_file, encoding="utf-8") as f:
+        samples = [json.loads(l) for l in f if l.strip()]
+    if n > 0:
+        samples = samples[:n]
+
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    done = load_done(out_path)
+    todo = [s for s in samples if s["id"] not in done]
+    if done:
+        print(f"Resuming: {len(done)} already in {out_path}, {len(todo)} to go")
+
+    with open(out_path, "a", encoding="utf-8") as writer, \
+            tqdm(total=len(todo), desc=f"{dataset_name}-{critic_type}") as bar:
+        for start in range(0, len(todo), batch_size):
+            batch = todo[start:start + batch_size]
+            t0 = time.time()
+            results = critic_batch(llm, prompt, batch, use_tool, max_iter, temperature, early_stop)
+            per_question = (time.time() - t0) / len(batch)
+            for r in results:
+                r["latency_s"] = round(r.get("latency_s", 0) + per_question, 2)   # PoT time + CRITIC time
+                r.pop("is_correct", None)             # Phase 3 field; use is_correct_initial
+                r["critic_type"] = critic_type
+                r["is_correct_initial"] = answers_match(r["pred"][0], r["gt"], dataset_name)
+                writer.write(json.dumps(r) + "\n")
+            writer.flush()
+            bar.update(len(batch))
+    print("saved", out_path)
+    return out_path
