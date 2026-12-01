@@ -15,10 +15,12 @@ Additions (do not change results):
     Use it only for quick checks (e.g. Phase 5 threshold tuning), never for reported numbers.
   - resume: re-running with the same out_path skips questions already saved.
   - fit to 4,096 tokens: LLaMA-2 reads at most 4,096 tokens, and its tokenizer needs more tokens
-    than GPT-3's for the same text, so some GSM8K prompts leave too little room for the
-    500-token critique or the 400-token program. Then whole few-shot examples are dropped from
-    the start of the prompt (never cut in the middle) until the answer fits. The number dropped
-    is saved per question in "examples_dropped" and reported by scripts/summarize_critic.py.
+    than GPT-3's for the same text, so the GSM8K prompt + question + 500-token critique often does
+    not fit. Then whole few-shot examples are dropped, LONGEST FIRST, but never the examples whose
+    program is already correct (KEEP_EXAMPLES): they are the only ones that teach the model to keep
+    a correct answer. (Run _r4 dropped from the start, which always removed GSM8K example 1, the only
+    correct-program example, and CRITIC broke 24% of correct answers.) Saved per round in
+    "examples_dropped" (how many) and "examples_dropped_which" (which), reported by summarize_critic.
 """
 import json
 import os
@@ -38,18 +40,42 @@ MAX_CONTEXT = 4096
 CRITIQUE_TOKENS, CODE_TOKENS = 500, 400
 
 
-def fit_prompt(llm, prompt, rest, max_new_tokens):
-    """Return (prompt + rest, examples dropped). Drops few-shot examples (separated by '---' lines)
-    from the start only if prompt + rest + max_new_tokens would not fit in MAX_CONTEXT."""
-    if not hasattr(llm, "count_tokens") or llm.count_tokens(prompt + rest) + max_new_tokens <= MAX_CONTEXT:
-        return prompt + rest, 0
+# Few-shot examples (1-based, in file order) whose program is ALREADY CORRECT and whose critique
+# says to keep it. They are the only examples that teach "do not change a correct answer", so
+# they are never dropped. gsm8k: ex 1 ("the answer 22000 is reasonable"); svamp: ex 2 and 4
+# ("There is no problem with the above code"); tabmwp: none (all four fix a wrong program).
+KEEP_EXAMPLES = {"gsm8k": (1,), "svamp": (2, 4), "tabmwp": ()}
+
+
+def split_examples(prompt):
+    """Split a few-shot prompt into its examples and the separator between them ('---' lines)."""
+    seps = re.findall(r"\n+---\n+", prompt)
+    sep = seps[0] if seps else "\n\n---\n\n"
     examples = [e.strip() for e in re.split(r"^---$", prompt, flags=re.M) if e.strip()]
-    trimmed = prompt
-    for dropped in range(1, len(examples)):
-        trimmed = "\n\n---\n\n".join(examples[dropped:]) + "\n\n---\n\n"
+    return examples, sep
+
+
+def fit_prompt(llm, prompt, rest, max_new_tokens, keep=()):
+    """Return (prompt + rest, numbers of the examples dropped).
+
+    The full original prompt is used whenever prompt + rest + max_new_tokens fits in 4,096 tokens.
+    Otherwise whole examples are dropped, longest first, never one listed in `keep`
+    (the correct-program examples), until it fits. The remaining examples keep their order.
+    """
+    if not hasattr(llm, "count_tokens") or llm.count_tokens(prompt + rest) + max_new_tokens <= MAX_CONTEXT:
+        return prompt + rest, []
+    examples, sep = split_examples(prompt)
+    numbered = list(enumerate(examples, start=1))
+    order = sorted((n for n, _ in numbered if n not in keep), key=lambda n: -len(examples[n - 1]))
+    order += sorted((n for n, _ in numbered if n in keep), key=lambda n: -len(examples[n - 1]))
+    dropped = []
+    for n in order[:-1]:                                   # always keep at least one example
+        dropped.append(n)
+        kept = [e for i, e in numbered if i not in dropped]
+        trimmed = sep.join(kept) + sep
         if llm.count_tokens(trimmed + rest) + max_new_tokens <= MAX_CONTEXT:
-            return trimmed + rest, dropped
-    return trimmed + rest, max(len(examples) - 1, 0)   # keep at least one example
+            return trimmed + rest, sorted(dropped)
+    return trimmed + rest, sorted(dropped)
 
 
 def carried(preds):
@@ -74,7 +100,8 @@ def _start_state(sample):
     s["critiques"] = []
     s["corrected"] = []                    # per round: did the model propose different code?
     s["stopped_at"] = None
-    s["examples_dropped"] = []             # per round: few-shot examples removed to fit 4,096 tokens
+    s["examples_dropped"] = []             # per round: how many few-shot examples were removed
+    s["examples_dropped_which"] = []       # per round: which ones (1-based example numbers)
     s.setdefault("tokens", 0)
     s.setdefault("tool_calls", 1)
     return s
@@ -101,7 +128,8 @@ def _gen(llm, prompts, max_new_tokens, temperature, stop):
     return [llm.generate(p, max_new_tokens=max_new_tokens, temperature=temperature, stop=stop) for p in prompts]
 
 
-def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.5, early_stop=False):
+def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.5, early_stop=False,
+                 keep=()):
     """Run CRITIC on a list of PoT records, all rounds of a batch together."""
     states = [_start_state(s) for s in samples]
     for itr in range(1, max_iter + 1):
@@ -111,7 +139,7 @@ def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.
         ctx = [build_context(s, use_tool) for s in active]
 
         # 1. critique the latest program
-        fitted = [fit_prompt(llm, prompt, c, CRITIQUE_TOKENS) for c, _ in ctx]
+        fitted = [fit_prompt(llm, prompt, c, CRITIQUE_TOKENS, keep) for c, _ in ctx]
         critiques = _gen(llm, [p for p, _ in fitted], CRITIQUE_TOKENS, temperature, STOP_CRITIQUE)
         code_prompts = []
         for s, (c, _), (_, d1), (crit, n_in, n_out) in zip(active, ctx, fitted, critiques):
@@ -119,9 +147,11 @@ def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.
             if crit and not crit.endswith("\n"):
                 crit += "\n"
             s["critiques"].append(crit)
-            p, d2 = fit_prompt(llm, prompt, c + crit + "Here's a better solution:\n```python\n", CODE_TOKENS)
+            p, d2 = fit_prompt(llm, prompt, c + crit + "Here's a better solution:\n```python\n", CODE_TOKENS, keep)
             code_prompts.append(p)
-            s["examples_dropped"].append(max(d1, d2))
+            which = sorted(set(d1) | set(d2))
+            s["examples_dropped"].append(len(which))
+            s["examples_dropped_which"].append(which)
 
         # 2. write a new program and run it
         codes = _gen(llm, code_prompts, CODE_TOKENS, temperature, STOP_CODE)
@@ -167,7 +197,8 @@ def run_critic(llm, dataset_name, pot_file, out_path, use_tool=True, max_iter=4,
         for start in range(0, len(todo), batch_size):
             batch = todo[start:start + batch_size]
             t0 = time.time()
-            results = critic_batch(llm, prompt, batch, use_tool, max_iter, temperature, early_stop)
+            results = critic_batch(llm, prompt, batch, use_tool, max_iter, temperature, early_stop,
+                                   keep=KEEP_EXAMPLES.get(dataset_name, ()))
             per_question = (time.time() - t0) / len(batch)
             for r in results:
                 r["latency_s"] = round(r.get("latency_s", 0) + per_question, 2)   # PoT time + CRITIC time

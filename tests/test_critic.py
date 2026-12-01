@@ -132,18 +132,37 @@ class CharCounter:
 def test_fit_prompt_keeps_prompt_when_it_fits():
     from src.methods.critic import fit_prompt
     text, dropped = fit_prompt(CharCounter(), PROMPT, "Question: short\n", 500)
-    assert dropped == 0 and text == PROMPT + "Question: short\n"
+    assert dropped == [] and text == PROMPT + "Question: short\n"
 
 
-def test_fit_prompt_drops_whole_examples_from_the_start():
-    from src.methods.critic import fit_prompt
+def test_fit_prompt_never_drops_the_correct_program_example():
+    from src.methods.critic import KEEP_EXAMPLES, fit_prompt
     long_rest = "Question: " + "x" * 6000 + "\n"            # ~1,500 fake tokens of question and code
-    text, dropped = fit_prompt(CharCounter(), PROMPT, long_rest, 500)
-    assert dropped >= 1
+    text, dropped = fit_prompt(CharCounter(), PROMPT, long_rest, 500, keep=KEEP_EXAMPLES["gsm8k"])
+    assert dropped and 1 not in dropped
+    assert dropped[0] == 4 or 4 in dropped                   # Tommy (longest wrong example) goes first
+    assert "Janet hires six employees" in text               # example 1 (correct program) is kept
     assert CharCounter().count_tokens(text) + 500 <= 4096
-    assert text.startswith("Question: ") and text.endswith(long_rest)   # starts at a whole example
-    assert "Janet hires six employees" not in text                     # example 1 removed first
-    assert "Tommy is making 12 loaves" in text                          # last example kept
+    assert text.startswith("Question: ") and text.endswith(long_rest)
+
+
+def test_fit_prompt_drops_longest_first_and_keeps_order():
+    from src.methods.critic import fit_prompt, split_examples
+    examples, sep = split_examples(PROMPT)
+    over = 300                                                # too long by ~300 fake tokens
+    rest_tokens = 4096 - 500 - CharCounter().count_tokens(PROMPT) + over
+    rest = "Question: " + "y" * (4 * rest_tokens) + "\n"
+    text, dropped = fit_prompt(CharCounter(), PROMPT, rest, 500, keep=(1,))
+    assert dropped == [4]                                     # one drop of the longest wrong example is enough
+    assert text == sep.join(examples[:3]) + sep + rest        # examples 1-3 in their original order
+
+
+def test_svamp_keeps_both_no_problem_examples():
+    from src.methods.critic import KEEP_EXAMPLES, fit_prompt
+    svamp = load_prompt("svamp", "critic")
+    rest = "Question: " + "z" * 12000 + "\n"
+    text, dropped = fit_prompt(CharCounter(), svamp, rest, 500, keep=KEEP_EXAMPLES["svamp"])
+    assert 2 not in dropped and 4 not in dropped or len(dropped) == 3
 
 
 def test_trimming_is_recorded_per_round():

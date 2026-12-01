@@ -46,6 +46,8 @@ def summarize(rows):
         "avg_tool_calls": round(sum(r.get("tool_calls", 0) for r in rows) / n, 2),
         "avg_tokens": round(sum(r.get("tokens", 0) for r in rows) / n),
         "sec_per_question": round(sum(r.get("latency_s", 0) for r in rows) / n, 1),
+        "dropped_by_example": {k: v for k, v in sorted(
+            __import__("collections").Counter(n for r in rows for w in r.get("examples_dropped_which", []) for n in w).items())},
         "rounds_with_trimmed_prompt_%": round(
             100 * sum(d > 0 for r in rows for d in r.get("examples_dropped", [])) / max(sum(ran), 1), 1),
     }
@@ -63,7 +65,8 @@ def print_summary(path):
     print(f"  correction success {s['correction_success_rate']}% | regression {s['regression_rate']}%")
     print(f"  rounds run {s['avg_rounds_run']} | code changed in {s['code_changed_%_of_rounds']}% of rounds | "
           f"tool calls {s['avg_tool_calls']} | tokens {s['avg_tokens']} | {s['sec_per_question']} s/question")
-    print(f"  prompt trimmed to fit 4,096 tokens in {s['rounds_with_trimmed_prompt_%']}% of rounds")
+    print(f"  prompt trimmed to fit 4,096 tokens in {s['rounds_with_trimmed_prompt_%']}% of rounds; "
+          f"rounds without each example: {s['dropped_by_example'] or 'none'}")
     return s
 
 
