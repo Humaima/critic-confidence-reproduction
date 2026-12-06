@@ -1,122 +1,172 @@
-# Reproduction notes and deviations
+# Reproduction notes
 
-## Status at a glance (2026-12-03)
+This file is our lab notebook. It records every run we did, every place where we had to do something differently from the CRITIC paper, and what we learned. Last updated: 2026-12-07.
+
+## Where we are
+
 | Phase | Experiment | GSM8K | SVAMP | TabMWP |
 | --- | --- | --- | --- | --- |
 | 3 | E1 Vanilla | done (3.0) | done (42.5) | done (27.0, `_v2`) |
 | 3 | E2 PoT | done (16.5) | done (43.0) | done (27.0, `_v2`) |
-| 4 | E3 CRITIC without tool | done (17.0, `_r4k`) | **pending** (GPU quota) | **pending** (GPU quota) |
-| 4 | E4 CRITIC | done (18.0, `_r4k`) | **pending** (GPU quota) | **pending** (GPU quota) |
+| 4 | E3 CRITIC without the tool | done (17.0) | done (40.0) | done (33.0) |
+| 4 | E4 CRITIC | done (18.0) | done (39.0) | done (33.5) |
 | 5 | E5 CRITIC + confidence gate | in progress | - | - |
 
-Still to do in Phase 4: run SVAMP and TabMWP E4 (essential) and E3 with notebook `03b`, `TAG = "_r4k"`,
-one dataset per Kaggle commit run; then the Step 4.3 sanity checks (read 5 records per file, check
-the "rounds without each example" line, compare E4 vs E3) and log the rows below.
-All results files (`results/raw/*.jsonl`) are kept in Google Drive `MyDrive/critic_results/` (Phase 3)
-and in the Kaggle notebook outputs (Phase 4), not in git.
+All numbers are accuracy in %, on the same 200 test questions per dataset. Phase 4 numbers are from the final runs (files ending `_r4k`).
 
+The results files themselves (`*.jsonl`) are not in git. Phase 3 files are in Google Drive (`MyDrive/critic_results/`) and Phase 4 files are in the Kaggle notebook outputs.
 
-| Setting | Paper / official repo | Ours | Reason |
+Still to do for Phase 4: download the SVAMP and TabMWP `_r4k` files, read 5 records of each by eye, check the crash rate, and re-make the figures (see the checklist at the end).
+
+## Where we did things differently from the paper
+
+Most of these are small and do not change the method. The ones that matter most are marked in **bold**.
+
+| Setting | Paper / official code | What we did | Why |
 | --- | --- | --- | --- |
-| Model | LLaMA-2-7B (checkpoint not named) | meta-llama/Llama-2-7b-hf | Base model fits few-shot completion prompts |
-| Precision | not stated | **NF4 4-bit (bitsandbytes), fp16 compute** for all Phase 3 and Phase 4 runs | Colab T4 has 15 GB; fp16 7B does not fit with a KV cache |
-| LLM API | OpenAI Completion API | Hugging Face transformers generate() | Local open model |
-| Batching | one request per question | batches of up to 4 (max 10,000 tokens per batch), left padding | Speed and memory. Checked: 8/8 identical programs on a test batch; 196/200 identical GSM8K PoT answers vs unbatched, same accuracy |
-| Interpreter | exec() in-process, 3 s timeout | isolated subprocess, 3 s timeout, 1 GB RAM cap | Safety |
-| Initial decoding | greedy | greedy, max 400 new tokens, stop at blank line or `---` | same |
-| Correction decoding | temperature 0.5 | temperature 0.5, top_p 1.0 | same |
-| Max corrections | 4 | 4 | same |
-| Stop rule | applied after generation in evaluate.py | same, in src/evaluation/metrics.py | same |
-| Answer match (GSM8K, SVAMP) | finqa_equal (rounding, /100, x100) | same | same |
-| Answer match (TabMWP) | not in the official repo (TabMWP is not implemented there) | `answers_match`: fractions compared as numbers via finqa_equal, text compared case-insensitively; Vanilla keeps text answers (commit 073e8d5) | TabMWP has text, multiple-choice and fraction answers; exact match marked 48/200 of them wrong |
-| TabMWP choice wording | prompt examples use `Choose from the the options: [...]` | same wording since commit 073e8d5 (was `Please select from the following options:`) | match the few-shot examples |
-| TabMWP question ids | - | `tabmwp_<PromptPG problem id>` since commit 073e8d5 (was a running counter) | traceable to the source file. Results files from before this change must not be resumed |
-| SVAMP split | not stated | all 1,000 (pilots: random 200, seed 0) | no official split |
-| TabMWP split | not stated | problems_test1k.json (pilots: random 200, seed 0) | cost; confirm with instructor |
-| Pilot sample | full test sets | `load_dataset(name, "test", n=200, seed=0)`: random 200 per dataset, same 200 for every method | cost |
-| Few-shot overlap | - | test questions that also appear in the prompts (`scripts/check_prompt_overlap.py`, exact substring, current loader): **7 GSM8K, 3 SVAMP, 2 TabMWP**. Only 2 are in our 200-question pilots (`gsm8k_19`, `svamp_507`; none in TabMWP), so overlap changes a pilot score by at most 0.5 points | kept, as in the paper; mentioned in the report |
+| Model | LLaMA-2-7B (exact checkpoint not named) | `meta-llama/Llama-2-7b-hf` | The base model suits the plain few-shot prompts |
+| **Precision** | not stated | **4-bit (NF4)** for every run in Phase 3 and 4 | The free T4 GPU has 15 GB, and the full 16-bit model does not fit with room to work |
+| How we call the model | OpenAI API | Hugging Face `generate()` on our own GPU | Open model |
+| Batching | one question at a time | up to 4 questions at once (max 10,000 tokens per batch) | Speed and memory. We checked it: 196 of 200 GSM8K PoT answers came out the same as one-at-a-time, with the same accuracy |
+| Running the code | `exec()` inside the main program, 3 s limit | a separate process, 3 s limit, 1 GB memory limit | Safer: a bad program cannot crash the run |
+| First answer | greedy decoding | greedy, max 400 new tokens, stop at a blank line or `---` | same |
+| Corrections | temperature 0.5 | temperature 0.5, top_p 1.0 | same |
+| Number of corrections | 4 | 4 | same |
+| Stop rule | applied after all rounds, in `evaluate.py` | same | same |
+| Answer checking (GSM8K, SVAMP) | `finqa_equal` (rounding, also accepts x100 and /100) | same function | same |
+| Answer checking (TabMWP) | TabMWP is not in the official code | `answers_match`: fractions are compared as numbers, text is compared ignoring capital letters | TabMWP has text, multiple-choice and fraction answers. Plain matching wrongly marked 48 of 200 of them wrong |
+| TabMWP option wording | the prompt examples say `Choose from the the options: [...]` | the same wording (since commit 073e8d5) | to match the examples |
+| TabMWP question ids | - | `tabmwp_<PromptPG problem id>` (since commit 073e8d5) | so each question can be traced back to the source file |
+| SVAMP test set | not stated | all 1,000 questions; our pilot is a random 200 | SVAMP has no official test split |
+| TabMWP test set | not stated | `problems_test1k.json`; our pilot is a random 200 | cost; still to confirm with the instructor |
+| **Test size** | full test sets | **the same random 200 questions per dataset** (`n=200, seed=0`) for every method | GPU time. It means our numbers can be off by a few points by chance (see "How sure are we?" below) |
+| Questions also in the prompts | - | 7 GSM8K, 3 SVAMP and 2 TabMWP test questions also appear in the few-shot examples (`scripts/check_prompt_overlap.py`). Only 2 are in our pilots (`gsm8k_19`, `svamp_507`), so at most 0.5 points | kept, as in the paper |
 
-## Run log
-All runs: Colab, Tesla T4, LLaMA-2-7B NF4 4-bit, greedy. Files are in Google Drive `MyDrive/critic_results/`.
-Paper numbers are LLaMA-2-7B on the full test sets (CRITIC Appendix D.5, Table 9).
-95% margin on 200 questions is about ±2.4 points near 3%, ±5 near 17%, ±7 near 43%.
+## How sure are we?
+
+With 200 questions, a score can move by chance. As a rough guide, a single score can be off by about ±3 points near 5%, ±5 points near 17%, and ±7 points near 45%. So a gap from the paper smaller than that is not a real difference.
+
+Comparing two methods on the **same** 200 questions is more precise. There we count how many answers changed from wrong to right and from right to wrong, and check if that split could be luck (a sign test). We use this for CRITIC vs PoT in Phase 4.
+
+## Phase 3 run log (E1 Vanilla, E2 PoT)
+
+All Phase 3 runs: Google Colab, Tesla T4, LLaMA-2-7B in 4-bit, greedy decoding. Files are in Google Drive `MyDrive/critic_results/`. Paper numbers are LLaMA-2-7B on the full test sets (CRITIC Appendix D.5, Table 9). "Sec / question" is the average of the `latency_s` field in each file (all numbers re-checked from the files on 2026-12-03).
 
 | Date | Who | Dataset | Method | n | Batch | Accuracy % | Paper % | Sec / question | File | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-11-29 | M1 | GSM8K | Vanilla (E1) | 200 | 1 | 3.0 | 6.5 | 1.18 | gsm8k_test_n200_direct.jsonl | below paper (outside margin) |
-| 2026-11-29 | M1 | GSM8K | PoT (E2) | 200 | 1 | 16.5 | 18.7 | 8.81 | gsm8k_test_n200_pot.jsonl | matches (within margin) |
-| 2026-11-29 | M1 | GSM8K | Vanilla (E1) | 200 | 4 | 3.0 | 6.5 | 0.56 | gsm8k_test_n200_direct_batched.jsonl | 197/200 same answers as batch 1 |
-| 2026-11-29 | M1 | GSM8K | PoT (E2) | 200 | 4 | 16.5 | 18.7 | 7.89 | gsm8k_test_n200_pot_batched.jsonl | 196/200 same answers as batch 1; 96% of programs ran |
-| 2026-11-29 | M1 | SVAMP | Vanilla (E1) | 200 | 4 | 42.5 | 40.7 | 0.54 | svamp_test_n200_direct_batched.jsonl | matches |
-| 2026-11-29 | M1 | SVAMP | PoT (E2) | 200 | 4 | 43.0 | 45.0 | 3.37 | svamp_test_n200_pot_batched.jsonl | matches |
-| 2026-11-29 | M1 | TabMWP | Vanilla (E1) | 200 | 4 | 22.0 | 21.2 | 1.07 | tabmwp_test_n200_direct_batched.jsonl | superseded: old scoring; file later mixed with a second run (399 rows), do not use |
-| 2026-11-29 | M1 | TabMWP | PoT (E2) | 200 | 4 | 25.5 | 36.3 | 6.20 | tabmwp_test_n200_pot_batched.jsonl | superseded: old scoring and wording; file mixed (399 rows), do not use |
-| 2026-11-29 | M1 | TabMWP | Vanilla (E1) | 200 | 4 | **27.0** | 21.2 | 1.17 | tabmwp_test_n200_direct_v2.jsonl | final pilot: above paper, within margin (about ±6) |
-| 2026-11-29 | M1 | TabMWP | PoT (E2) | 200 | 4 | **27.0** | 36.3 | 6.42 | tabmwp_test_n200_pot_v2.jsonl | final pilot: **9.3 points below paper, outside margin** (see Findings 4) |
+| 2026-11-29 | M1 | GSM8K | Vanilla (E1) | 200 | 1 | 3.0 | 6.5 | 1.18 | gsm8k_test_n200_direct.jsonl | a bit below the paper |
+| 2026-11-29 | M1 | GSM8K | PoT (E2) | 200 | 1 | 16.5 | 18.7 | 8.81 | gsm8k_test_n200_pot.jsonl | matches |
+| 2026-11-29 | M1 | GSM8K | Vanilla (E1) | 200 | 4 | 3.0 | 6.5 | 0.56 | gsm8k_test_n200_direct_batched.jsonl | 197 of 200 answers same as batch 1 |
+| 2026-11-29 | M1 | GSM8K | PoT (E2) | 200 | 4 | 16.5 | 18.7 | 7.89 | gsm8k_test_n200_pot_batched.jsonl | 196 of 200 same as batch 1; 96% of programs ran |
+| 2026-11-29 | M1 | SVAMP | Vanilla (E1) | 200 | 4 | 42.5 | 40.7 | 0.53 | svamp_test_n200_direct_batched.jsonl | matches |
+| 2026-11-29 | M1 | SVAMP | PoT (E2) | 200 | 4 | 43.0 | 45.0 | 3.31 | svamp_test_n200_pot_batched.jsonl | matches |
+| 2026-11-29 | M1 | TabMWP | Vanilla (E1) | 200 | 4 | 22.0 | 21.2 | 1.07 | tabmwp_test_n200_direct_batched.jsonl | do not use: old scoring, and the file later got two runs mixed together (399 rows) |
+| 2026-11-29 | M1 | TabMWP | PoT (E2) | 200 | 4 | 25.5 | 36.3 | 6.20 | tabmwp_test_n200_pot_batched.jsonl | do not use: same problem |
+| 2026-11-29 | M1 | TabMWP | Vanilla (E1) | 200 | 4 | **27.0** | 21.2 | 1.17 | tabmwp_test_n200_direct_v2.jsonl | final: above the paper, within chance |
+| 2026-11-29 | M1 | TabMWP | PoT (E2) | 200 | 4 | **27.0** | 36.3 | 6.36 | tabmwp_test_n200_pot_v2.jsonl | final: **9.3 points below the paper**, more than chance |
 
-## Findings (Phase 3)
-1. **GSM8K and SVAMP reproduce.** PoT is within the 200-question margin of the paper on both. Vanilla GSM8K (3.0 vs 6.5) is the only gap; likely 4-bit precision on short numeric answers, to check against raw outputs.
-2. **Batching does not change results.** Same accuracy, 196/200 identical PoT answers; the 4 that differ are 4-bit rounding (1 right->wrong, 1 wrong->right).
-3. **Batching barely speeds up PoT in 4-bit** (8.81 -> 7.89 s/question; Vanilla 2x faster). With batches, bitsandbytes dequantises each weight matrix on every step, so decode stays slow. Phase 4 needs early stopping, and fp16 on Kaggle 2x T4 is worth testing for speed.
-4. **TabMWP: scoring fixed, a real gap remains.** The first runs marked 48 of 200 answers wrong by mistake (lower-cased text answers, fractions kept as strings) and used different choice wording from the prompt. After the fix (commit 073e8d5) and a clean re-run (`_v2` files): Vanilla 27.0 (paper 21.2), PoT 27.0 (paper 36.3). Remaining errors are real model errors (wrong option, a number instead of a name, crashes). Likely causes of the PoT gap: 4-bit precision on table reading, a different test sample (paper's test set not stated; ours is a random 200 of test1k), pilot noise. **Unlike the paper, PoT gives no gain over Vanilla on TabMWP**; to check: code-ran rate and errors on text versus number questions.
-5. **Lesson: change the file name whenever the loader, prompts or scoring change.** Changing the TabMWP ids made resume append a second run to the old files (399 rows, 1 question skipped because a new id equalled an old one).
+## What we learned in Phase 3
 
-## Phase 4: CRITIC (E4) and CRITIC without tool (E3)
+1. **GSM8K and SVAMP reproduce.** PoT is within chance of the paper on both. The only gap is Vanilla on GSM8K (3.0 vs 6.5). We looked at the raw outputs: every answer is a clean number and the wrong ones are really wrong (only 6 of 194 are within 10% of the right answer). So it is the model being weaker (probably the 4-bit version on mental arithmetic), not our scoring.
+2. **Batching does not change the results.** Same accuracy, and 196 of 200 PoT answers are identical. The 4 that differ are tiny 4-bit rounding effects (1 got better, 1 got worse).
+3. **Batching hardly makes PoT faster in 4-bit** (8.81 to 7.89 s per question; Vanilla became 2x faster). The 4-bit library has to unpack the weights at every step, so writing long answers stays slow. That is why in Phase 4 we run E4 and E3 at the same time on Kaggle's two GPUs.
+4. **TabMWP: after fixing our scoring, a real gap remains.** Our first runs marked 48 of 200 answers wrong by mistake (text answers in lower case vs the model's capital letters, and fractions kept as text). We also used different option wording from the prompt. After the fix (commit 073e8d5) and a clean re-run (`_v2` files): Vanilla 27.0 (paper 21.2), PoT 27.0 (paper 36.3). The remaining errors are real model errors: wrong option, a number where a name was asked, or code that crashes. Likely reasons for the PoT gap: the 4-bit model is weak at turning tables into Python, our 200 questions may differ from the paper's test set, and chance. **Unlike the paper, PoT is no better than Vanilla on TabMWP.** Split by answer type (`_v2` files):
 
-### Extra settings and deviations (Phase 4)
-| Setting | Paper / official repo | Ours | Reason |
+   | TabMWP answer type | n | Vanilla | PoT | PoT programs that ran |
+   | --- | --- | --- | --- | --- |
+   | number | 152 | 29% | 26% | 95% |
+   | text / multiple choice | 36 | 22% | 33% | 81% |
+   | fraction | 12 | 17% | 25% | 83% |
+
+   PoT helps with text and fraction questions but is slightly worse on plain number questions. Its programs crash much more on text and fraction questions (19% and 17%) than on numbers (5%). Overall 91.5% of TabMWP programs ran, compared with 96% on GSM8K and 100% on SVAMP. Error types: NameError 8, SyntaxError 4, ValueError 2, IndexError 2, TypeError 1.
+5. **Lesson: use a new file name whenever the loader, the prompts or the scoring change.** When we changed the TabMWP ids, the resume feature added a second run to the old file instead of starting a new one (399 rows, and 1 question skipped because a new id happened to equal an old one).
+
+## Phase 4: CRITIC (E4) and CRITIC without the tool (E3)
+
+### Extra settings for Phase 4
+
+| Setting | Paper / official code | What we did | Why |
 | --- | --- | --- | --- |
-| Hardware | not stated | Kaggle, 2x Tesla T4 (E4 on GPU 0, E3 on GPU 1), Save & Run All (Commit) | free GPU, runs with the laptop off |
-| CRITIC loop | `src/program/critic.py` | `src/methods/critic.py`, line-by-line port (same prompt text, base_idx, "no change" check, stops, 500/400 tokens, temperature 0.5) | same |
-| Rounds | always 4 (stop rule applied afterwards) | always 4 (`early_stop=False`) | so CRITIC* can use every round |
-| Scoring | `evaluate.py`, `get_metrics` | `src/evaluation/critic_eval.py`, line-by-line port (agrees with `metrics.per_iteration_correct`, tested) | same |
-| Starting answers | PoT run of the same model | Phase 3 PoT files (4-bit, same 200 questions, seed 0): `gsm8k_test_n200_pot_batched.jsonl`, `svamp_test_n200_pot_batched.jsonl`, `tabmwp_test_n200_pot_v2.jsonl` | same |
-| Fitting into 4,096 tokens | not needed with text-davinci-003; not stated for LLaMA-2 | the LLaMA-2 tokenizer makes the GSM8K prompt about 3,600-3,900 tokens, so with the 500-token critique it does not fit in ~92% of rounds. Whole few-shot examples are dropped, **longest wrong example first, never a correct-program example** (GSM8K ex. 1; SVAMP ex. 2 and 4). In run `_r4k` only GSM8K example 4 was ever dropped | LLaMA-2 context limit. Dropping is counted per round (`examples_dropped_which`) |
+| Hardware | not stated | Kaggle, 2x Tesla T4: E4 on GPU 0 and E3 on GPU 1, as a "Save & Run All (Commit)" run | free GPU that keeps running with the laptop off |
+| CRITIC loop | `src/program/critic.py` | `src/methods/critic.py`, copied line by line (same prompt text, same "which program to criticise" rule, same "no change" check, same stop words, 500/400 tokens, temperature 0.5) | same |
+| Rounds | always 4 (stop rule applied afterwards) | always 4 | so CRITIC* can use every round |
+| Scoring | `evaluate.py`, function `get_metrics` | `src/evaluation/critic_eval.py`, copied line by line (a test checks it agrees with Member 2's `metrics.py`) | same |
+| Starting answers | a PoT run of the same model | our Phase 3 PoT files (4-bit, same 200 questions): `gsm8k_test_n200_pot_batched.jsonl`, `svamp_test_n200_pot_batched.jsonl`, `tabmwp_test_n200_pot_v2.jsonl` | same |
+| **Fitting into 4,096 tokens** | not needed with GPT-3; not described for LLaMA-2 | LLaMA-2 can only read 4,096 tokens, and its tokenizer turns the same text into more tokens than GPT-3's. The GSM8K prompt alone is about 3,600-3,900 tokens, so with room for a 500-token critique it does not fit in about 92% of rounds. Then we leave out whole examples, **the longest wrong-program example first, and never an example where the program is already correct** (GSM8K example 1; SVAMP examples 2 and 4). In the final runs only GSM8K example 4 was ever left out. SVAMP and TabMWP always fitted (0% shortened) | LLaMA-2's length limit. Each round records which examples were left out (`examples_dropped_which`) |
+| Code version | - | all three datasets ran the same code: GSM8K on commit `486f6eb`, SVAMP and TabMWP on `d4e70f9`. The commits in between only changed docs, figures and a notebook name; `src/`, `prompts/` and `tests/` are identical (checked with `git diff`) | results are comparable |
 
-### Run log (Phase 4)
-Paper (LLaMA-2-7B, Table 9) GSM8K: PoT 18.7, CRITIC 20.7, CRITIC* 24.3. Our PoT start: 16.5. ±5 points margin on 200 questions.
+### Phase 4 run log
 
-| Date | Who | Dataset | Method | n | CRITIC by round (round 0 = PoT) | CRITIC % | CRITIC* % | Broken r->w | Fixed w->r | Regression % | Code changed % | Trimmed % | s / question | File | Status |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-12-01 | M1 | GSM8K | E4 CRITIC | 200 | 16.5, 15.0, 12.5, 13.5, 14.0 | 14.0 | 20.5 | 8 | 3 | 24.2 | 90.6 | 91.6 | 133.0 | gsm8k_test_n200_critic_r4.jsonl | superseded: prompt fitting dropped example 1 (the only correct-program example) |
-| 2026-12-01 | M1 | GSM8K | E3 no tool | 200 | 16.5, 16.0, 15.0, 15.5, 15.5 | 15.5 | 22.0 | 10 | 8 | 30.3 | 89.5 | 72.0 | 139.0 | gsm8k_test_n200_critic_no-tool_r4.jsonl | superseded: same bug |
-| 2026-12-02 | M1 | GSM8K | E4 CRITIC | 200 | 16.5, 17.0, 17.0, 17.5, 18.0 | **18.0** | **22.0** | 5 | 8 | 15.2 | 63.5 | 91.5 (only ex. 4) | 124.7 | gsm8k_test_n200_critic_r4k.jsonl | **final pilot: +1.5 over PoT (paper +2.0), CRITIC* +5.5 (paper +5.6). Reproduces** |
-| 2026-12-02 | M1 | GSM8K | E3 no tool | 200 | 16.5, 17.5, 16.5, 16.5, 17.0 | **17.0** | **22.5** | 5 | 6 | 15.2 | 71.0 | 74.9 (only ex. 4) | 127.8 | gsm8k_test_n200_critic_no-tool_r4k.jsonl | final pilot: +0.5 over PoT, below E4 as in the paper |
-| pending | M1/M2 | SVAMP | E4 CRITIC | 200 | | | | | | | | | | svamp_test_n200_critic_r4k.jsonl | waiting for GPU quota (paper: PoT 45.0, CRITIC 45.3, CRITIC* 51.3) |
-| pending | M1/M2 | SVAMP | E3 no tool | 200 | | | | | | | | | | svamp_test_n200_critic_no-tool_r4k.jsonl | waiting for GPU quota |
-| pending | M1/M2 | TabMWP | E4 CRITIC | 200 | | | | | | | | | | tabmwp_test_n200_critic_r4k.jsonl | waiting for GPU quota (paper: PoT 36.3, CRITIC 41.0, CRITIC* 55.3) |
-| pending | M1/M2 | TabMWP | E3 no tool | 200 | | | | | | | | | | tabmwp_test_n200_critic_no-tool_r4k.jsonl | waiting for GPU quota |
+Paper numbers (LLaMA-2-7B, Table 9), PoT / CRITIC / CRITIC*: GSM8K 18.7 / 20.7 / 24.3, SVAMP 45.0 / 45.3 / 51.3, TabMWP 36.3 / 41.0 / 55.3.
+"Broken" = right after PoT, wrong after CRITIC. "Fixed" = wrong after PoT, right after CRITIC. "Regression %" = broken out of all PoT answers that were right. "Code changed %" = rounds where the model wrote a different program. "Shortened %" = rounds where the prompt had to be cut to fit 4,096 tokens. "p" = chance that the fixed-vs-broken split is luck (sign test; below 0.05 means it is probably real).
 
-### Findings (Phase 4)
-1. **CRITIC reproduces on GSM8K.** The gains match the paper: CRITIC +1.5 points over PoT (paper +2.0) and CRITIC* +5.5 (paper +5.6). Our absolute numbers are about 2 points lower because our PoT start is lower (16.5 vs 18.7, 4-bit).
-2. **Tool feedback helps a little.** E4 (18.0) beats E3 (17.0), but the 1-point gap is within the 200-question margin. The paper has no CRITIC-without-tool number for LLaMA-2 (only for Text-Davinci-003 and ChatGPT in Table 2), so E3 cannot be compared directly; the direction (with tool > without tool) matches those two models.
-3. **Which few-shot examples the model sees matters a lot.** Dropping the only "program is correct, keep it" example (run `_r4`) made CRITIC rewrite code in 91% of rounds, break 24% of correct answers and end *below* PoT (14.0). Keeping it: code changed in 64% of rounds, regression 15%, CRITIC above PoT (18.0). This is direct evidence for the project's topic, correction-induced regression.
-4. **Regression is still large.** Even in the fixed run, 5 of 33 correct answers (15%) were broken, against 8 of 167 wrong answers fixed (4.8%). In the broken examples the critique contradicts itself (for example "72.0 < 0, so the answer is not reasonable"), then rewrites a correct program. This is what the Phase 5 confidence gate has to stop.
-5. **The CRITIC* gap is the room for improvement.** CRITIC* is 4 points above CRITIC (22.0 vs 18.0): correct answers appear in some round but CRITIC does not keep them. A better "keep or change" decision can recover part of this.
-6. **Cost.** About 125 s and 26,000 tokens per question for E4 (8 model calls, ~3,600-token prompts, 4-bit on a T4): about 7 hours per 200-question job.
+| Date | Who | Dataset | Method | n | Accuracy by round (round 0 = PoT) | CRITIC % | CRITIC* % | Broken | Fixed | p | Regression % | Code changed % | Shortened % | Sec / question | File | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-01 | M1 | GSM8K | E4 CRITIC | 200 | 16.5, 15.0, 12.5, 13.5, 14.0 | 14.0 | 20.5 | 8 | 3 | - | 24.2 | 90.6 | 91.6 | 133.0 | gsm8k_test_n200_critic_r4.jsonl | do not use: the prompt cutting removed example 1, the only "the code is correct" example |
+| 2026-12-01 | M1 | GSM8K | E3 no tool | 200 | 16.5, 16.0, 15.0, 15.5, 15.5 | 15.5 | 22.0 | 10 | 8 | - | 30.3 | 89.5 | 72.0 | 139.0 | gsm8k_test_n200_critic_no-tool_r4.jsonl | do not use: same bug |
+| 2026-12-02 | M1 | GSM8K | E4 CRITIC | 200 | 16.5, 17.0, 17.0, 17.5, 18.0 | **18.0** | **22.0** | 5 | 8 | 0.58 | 15.2 | 63.5 | 91.5 (only ex. 4) | 124.7 | gsm8k_test_n200_critic_r4k.jsonl | **final: +1.5 over PoT (paper +2.0)** |
+| 2026-12-02 | M1 | GSM8K | E3 no tool | 200 | 16.5, 17.5, 16.5, 16.5, 17.0 | **17.0** | **22.5** | 5 | 6 | 1.00 | 15.2 | 71.0 | 74.9 (only ex. 4) | 127.8 | gsm8k_test_n200_critic_no-tool_r4k.jsonl | final: +0.5 over PoT |
+| 2026-12-06 | M1 | SVAMP | E4 CRITIC | 200 | 43.0, 40.0, 40.0, 40.5, 39.0 | **39.0** | **46.5** | 10 | 2 | 0.04 | 11.6 | 57.4 | 0 | 56.7 | svamp_test_n200_critic_r4k.jsonl | **final: -4.0 vs PoT (paper +0.3). The drop is probably real** |
+| 2026-12-06 | M1 | SVAMP | E3 no tool | 200 | 43.0, 40.0, 40.5, 40.0, 40.0 | **40.0** | **47.5** | 12 | 6 | 0.24 | 14.0 | 69.2 | 0 | 54.0 | svamp_test_n200_critic_no-tool_r4k.jsonl | final: -3.0 vs PoT |
+| 2026-12-06 | M1 | TabMWP | E4 CRITIC | 200 | 27.0, 28.0, 30.5, 31.5, 33.5 | **33.5** | **45.0** | 16 | 29 | 0.07 | 29.6 | 81.8 | 0 | 74.3 | tabmwp_test_n200_critic_r4k.jsonl | **final: +6.5 over PoT (paper +4.7)** |
+| 2026-12-06 | M1 | TabMWP | E3 no tool | 200 | 27.0, 28.0, 30.0, 33.5, 33.0 | **33.0** | **46.0** | 13 | 25 | 0.07 | 24.1 | 79.4 | 0 | 72.6 | tabmwp_test_n200_critic_no-tool_r4k.jsonl | final: +6.0 over PoT |
+
+Run times on Kaggle (both GPUs at once): GSM8K 6.8 h, SVAMP 3.0 h, TabMWP 3.8 h. Average tokens per question: GSM8K about 26,000-28,500, SVAMP about 15,000-15,600, TabMWP about 20,000-21,000.
+
+### What we learned in Phase 4
+
+1. **CRITIC's effect depends on the dataset, and so does the paper's.** In the paper, CRITIC helps TabMWP the most (+4.7), GSM8K a little (+2.0) and SVAMP almost not at all (+0.3). We see the same order: TabMWP +6.5, GSM8K +1.5, SVAMP -4.0. Our TabMWP and GSM8K gains are close to the paper's. SVAMP is the one that went the other way.
+2. **The best-case score (CRITIC\*) also follows the paper.** CRITIC* is the score if we could always stop at the first right answer. It rose by +5.5 (GSM8K, paper +5.6), +3.5 (SVAMP, paper +6.3) and +18.0 (TabMWP, paper +19.0). So the model does write right answers during the corrections: on GSM8K and TabMWP almost as much as in the paper, on SVAMP about half as much.
+3. **CRITIC breaks many correct answers on every dataset.** Regression was 15% on GSM8K, 12-14% on SVAMP and 24-30% on TabMWP. This is the problem our project is about.
+4. **SVAMP is where breaking hurts most.** SVAMP starts with many right answers (86 of 200) and the questions are short and simple, so there is a lot to break and little to fix. CRITIC broke 10 right answers and fixed only 2. This drop is the only Phase 4 change clear enough to be unlikely to be chance (p = 0.04). TabMWP is the opposite: it starts with many wrong answers (146 of 200), often programs that crash or misread the table, so there is a lot to fix (29 fixed, 16 broken).
+5. **The gap between CRITIC and CRITIC\* is the room our gate can win back.** CRITIC* is 4 points above CRITIC on GSM8K, 7.5 on SVAMP and 11.5 on TabMWP. In those questions a right answer appeared in some round, but CRITIC did not keep it. A better "keep or change" decision can recover part of this.
+6. **The tool barely helps this 7B model.** With and without the execution result, CRITIC ends within 1 point on every dataset (GSM8K 18.0 vs 17.0, SVAMP 39.0 vs 40.0, TabMWP 33.5 vs 33.0). That is well inside chance. The paper has no "without tool" number for LLaMA-2 (only for GPT-3 and ChatGPT in Table 2, where removing the tool makes CRITIC worse), so we cannot compare directly.
+7. **Which examples the model sees matters a lot.** In our first GSM8K run (`_r4`), the prompt cutting removed the only example where the program is correct and is kept. The model then rewrote code in 91% of rounds, broke 24% of right answers and ended below PoT (14.0). With that example kept (`_r4k`): code changed in 64% of rounds, 15% broken, CRITIC above PoT (18.0).
+8. **Most of CRITIC's effect happens early on GSM8K.** For 140 of 200 GSM8K questions (E4) the answer is the same in rounds 0, 1 and 2, so the stop rule freezes it there. 18 stop at round 3, 23 at round 4, and 19 never repeat three times (their round 4 answer counts). On TabMWP, E4 accuracy kept rising until round 4 (27.0, 28.0, 30.5, 31.5, 33.5), so more rounds help there.
+9. **New programs crash more often than PoT programs (GSM8K).** In each round 11-13% of E4 answers are empty (12-15% for E3), compared with 5% for PoT. Almost all are NameError (E4: 76 of 85): when the model rewrites a program it renames or forgets variables. A crash does not lower the CRITIC score (the previous answer is kept), but the round is wasted. Not yet checked for SVAMP and TabMWP.
+10. **Critiques fit in the length limit (GSM8K).** Critiques are about 600 characters long (90% are under 1,000). None ran into the next part of the prompt: 0 of 800 critiques contain "Here's" and 0 of 800 new programs contain a closing code fence, for both E4 and E3.
+11. **Cost.** On a T4 in 4-bit, CRITIC takes about 1-2 minutes and 15,000-28,000 tokens per question (8 model calls with long prompts). GSM8K is the slowest because its prompt is the longest.
+
+## Figures for the report
+
+Made from the results files with:
+
+```bash
+python -m scripts.make_figures --results "G:/My Drive/critic_results" --out results/figures
+```
+
+Re-run this after copying the SVAMP and TabMWP `_r4k` files into `G:/My Drive/critic_results`, so Figure 2 includes them.
+
+- `results/figures/fig1_phase3_baselines.png`: Vanilla and PoT, ours vs the paper, all three datasets.
+- `results/figures/fig2_critic_by_round.png`: accuracy after each CRITIC round (CRITIC and CRITIC*, E4 and E3) with the paper's numbers. Currently GSM8K only.
+- `results/figures/fig3_prompt_example_effect.png`: GSM8K E4, first run (`_r4`) vs final run (`_r4k`).
 
 ## Summary against the paper (LLaMA-2-7B, Table 9)
+
 | Method | GSM8K ours / paper | SVAMP ours / paper | TabMWP ours / paper |
 | --- | --- | --- | --- |
 | Vanilla | 3.0 / 6.5 | 42.5 / 40.7 | 27.0 / 21.2 |
 | PoT | 16.5 / 18.7 | 43.0 / 45.0 | 27.0 / 36.3 |
-| CRITIC without tool | 17.0 / not reported for LLaMA-2 | pending / - | pending / - |
-| CRITIC | 18.0 / 20.7 | pending / 45.3 | pending / 41.0 |
-| CRITIC* (oracle) | 22.0 / 24.3 | pending / 51.3 | pending / 55.3 |
-| Gain of CRITIC over PoT | +1.5 / +2.0 | pending / +0.3 | pending / +4.7 |
+| CRITIC without the tool | 17.0 / not reported | 40.0 / not reported | 33.0 / not reported |
+| CRITIC | 18.0 / 20.7 | 39.0 / 45.3 | 33.5 / 41.0 |
+| CRITIC* (best case) | 22.0 / 24.3 | 46.5 / 51.3 | 45.0 / 55.3 |
+| CRITIC gain over PoT | +1.5 / +2.0 | -4.0 / +0.3 | +6.5 / +4.7 |
+| CRITIC* gain over PoT | +5.5 / +5.6 | +3.5 / +6.3 | +18.0 / +19.0 |
 
-Reproduced within the 200-question margin: PoT on GSM8K and SVAMP, Vanilla on all three, and the size of the
-CRITIC and CRITIC* gains on GSM8K. Not reproduced: TabMWP PoT (27.0 vs 36.3, Phase 3 Finding 4).
+What reproduces, within chance: Vanilla on all three datasets; PoT on GSM8K and SVAMP; the size of the CRITIC and CRITIC* gains on GSM8K and TabMWP; the order of the gains across datasets.
 
-### Step 4.3 sanity checks (from the starter guide), per results file
-Tick each box when done. GSM8K `_r4k` values are filled in from the run above.
+What does not: PoT on TabMWP (27.0 vs 36.3, see Phase 3 point 4), which pulls TabMWP's CRITIC score down with it; and CRITIC on SVAMP, which lost 4 points where the paper gained 0.3.
+
+## Phase 4 checklist (Step 4.3 of the starter guide)
+
+Tick each box when done.
 
 | Check | GSM8K E4 | GSM8K E3 | SVAMP E4 | SVAMP E3 | TabMWP E4 | TabMWP E3 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 200 rows, 5 answers each (round 0 = PoT) | [x] | [x] | [ ] | [ ] | [ ] | [ ] |
-| Round 0 accuracy = Phase 3 PoT accuracy | [x] 16.5 | [x] 16.5 | [ ] 43.0 expected | [ ] 43.0 expected | [ ] 27.0 expected | [ ] 27.0 expected |
-| Read 5 records: critique ends before "Here's a better solution", program ends before the closing backticks | [ ] | [ ] | [ ] | [ ] | [ ] | [ ] |
-| No "longest prompt" warnings; dropped examples never include a kept one (GSM8K 1; SVAMP 2, 4) | [x] only ex. 4 | [x] only ex. 4 | [ ] | [ ] | [ ] | [ ] |
-| E4 at or above PoT, E3 not above E4 (direction as in the paper) | [x] 18.0 >= 16.5, 17.0 <= 18.0 | | [ ] | | [ ] | |
-| Crash rate of new programs (report "None" answers per round) | [ ] | [ ] | [ ] | [ ] | [ ] | [ ] |
-| Logged in the run log above and in `results/tables/README.md` | [x] | [x] | [ ] | [ ] | [ ] | [ ] |
+| 200 rows, 5 answers each (round 0 = PoT) | [x] | [x] | [x] | [x] | [x] | [x] |
+| Round 0 accuracy = Phase 3 PoT accuracy | [x] 16.5 | [x] 16.5 | [x] 43.0 | [x] 43.0 | [x] 27.0 | [x] 27.0 |
+| Read 5 records by eye: the critique ends before "Here's a better solution", the program ends before the closing backticks | [x] (also checked by script: 0 of 800 problems) | [x] same | [ ] | [ ] | [ ] | [ ] |
+| No "longest prompt" warnings; no correct-program example left out (GSM8K 1; SVAMP 2, 4) | [x] only ex. 4 left out | [x] only ex. 4 | [x] nothing left out | [x] nothing left out | [x] nothing left out | [x] nothing left out |
+| E4 at or above PoT, and E3 not above E4 (same direction as the paper) | [x] 18.0 >= 16.5; 17.0 <= 18.0 | | [ ] no: 39.0 < 43.0, and E3 40.0 > E4 39.0 (a finding, see point 4) | | [x] 33.5 >= 27.0; 33.0 <= 33.5 | |
+| Crash rate of new programs (empty answers per round) | [x] rounds 1-4: 11.5 / 11.0 / 13.0 / 11.5% (PoT: 5% empty) | [x] 14.0 / 14.0 / 12.0 / 14.5% | [ ] | [ ] | [ ] | [ ] |
+| Logged here and in `results/tables/README.md` | [x] | [x] | [x] | [x] | [x] | [x] |
