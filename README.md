@@ -19,7 +19,7 @@ The 12 few-shot prompts in `prompts/` are copied from it unchanged.
 | 1 | LLaMA-2-7B loader, generation wrapper (batched, memory-safe) | Done |
 | 2 | Dataset loaders, answer matching, metrics, tests | Done (Member 2) |
 | 3 | E1 Vanilla, E2 Program-of-Thought (PoT) on all 3 datasets | Done (200-question pilots) |
-| 4 | E3 CRITIC without tool, E4 CRITIC | GSM8K done; SVAMP and TabMWP waiting for Kaggle GPU quota |
+| 4 | E3 CRITIC without tool, E4 CRITIC | GSM8K done and checked (Step 4.3); SVAMP and TabMWP waiting for Kaggle GPU quota |
 | 5 | Confidence gate (our contribution) | In progress |
 
 Results, deviations from the paper and the full run log: [`reports/reproduction_notes.md`](reports/reproduction_notes.md).
@@ -57,11 +57,13 @@ reports/
   reproduction_notes.md       deviations from the paper, run log, findings
 results/
   raw/                        results .jsonl files (git-ignored; kept in Google Drive / Kaggle output)
+  figures/                    report figures: fig1 baselines, fig2 CRITIC by round, fig3 prompt-example effect
   tables/README.md            Tables A-D and the few-shot overlap check
 scripts/
   run_experiment.py           one command for E1-E4 (used by the notebooks)
   summarize_critic.py         per-round accuracy, right/wrong transitions, cost
   check_prompt_overlap.py     test questions that also appear in the prompts
+  make_figures.py             report figures (PNG) from the results files -> results/figures/
 src/
   models/model_loader.py      LLaMA-2-7B, fp16 or 4-bit NF4
   models/generation.py        HFModel: generate, generate_batch (token-capped, OOM-safe), option_logprobs
@@ -94,69 +96,116 @@ and create a Hugging Face **Read** token. In Colab/Kaggle notebooks, the tokens 
 
 ## Phase 1: model and generation
 
-- `load_model(load_in_4bit=True)` loads `meta-llama/Llama-2-7b-hf`. fp16 needs about 14 GB, so on a
-  15 GB T4 we use 4-bit NF4. All our runs use 4-bit.
-- `HFModel.generate_batch(prompts, max_new_tokens, temperature, stop)` generates several prompts at once
-  with left padding. `max_batch_tokens` (10,000 on a T4) caps batch size x (prompt + new tokens); if the GPU
-  still runs out of memory, the batch is split in half and the smaller size is kept.
-- Check: `notebooks/01_environment_setup.ipynb`.
+**What it does.** Loads `meta-llama/Llama-2-7b-hf` and wraps it so every later method can call the same
+functions: `generate`, `generate_batch` and `option_logprobs`.
 
-## Phase 2: data and evaluation
+**Steps**
+1. Accept the licence at [meta-llama/Llama-2-7b-hf](https://huggingface.co/meta-llama/Llama-2-7b-hf) and
+   create a Hugging Face **Read** token.
+2. Open `notebooks/01_environment_setup.ipynb` in Colab (Runtime: **T4 GPU**), add the Secrets `HF_TOKEN`
+   and `GITHUB_TOKEN`, and run it top to bottom.
+3. Check: the model loads (about 4.3 GB of GPU memory in 4-bit) and prints a short Python program for
+   "What is 12 * 7?".
 
-- `load_dataset(name, split="test", n=200, seed=0)` returns `{id, question, gt, table, table_title}`.
-  Sources: GSM8K test (1,319), SVAMP (all 1,000), TabMWP `problems_test1k.json`. With `n=200, seed=0`
-  every method gets the same random 200 questions.
-- Scoring uses the CRITIC repo's `finqa_equal` (GSM8K, SVAMP) and `answers_match` for TabMWP.
-- `python -m scripts.check_prompt_overlap` lists test questions that also appear in the prompts (7 / 3 / 3).
+**Key settings.** `load_model(load_in_4bit=True)`: fp16 needs about 14 GB, so on a 15 GB T4 all our runs
+use **4-bit NF4**. `HFModel.generate_batch(prompts, max_new_tokens, temperature, stop)` generates several
+prompts at once with left padding; `max_batch_tokens` (10,000 on a T4) caps batch size x (prompt + new
+tokens), and after an out-of-memory error the batch is split in half and the smaller size is kept.
+
+## Phase 2: data and evaluation (Member 2)
+
+**What it does.** Loads all three datasets into one record format and scores answers exactly like the
+CRITIC repo.
+
+**Steps**
+1. `python -m src.data.dataset_loader --download` downloads GSM8K test (1,319), SVAMP (all 1,000) and
+   TabMWP `problems_test1k.json` into `data/raw/` (git-ignored).
+2. `python -m pytest tests -q` (expect **34 passed**, no GPU needed).
+3. `python -m scripts.check_prompt_overlap` lists test questions that also appear in the few-shot prompts
+   (7 GSM8K / 3 SVAMP / 2 TabMWP; only 2 of them are in our 200-question pilots).
+
+**Key settings.** `load_dataset(name, split="test", n=200, seed=0)` returns
+`{id, question, gt, table, table_title}`; with `n=200, seed=0` every method gets the same random 200
+questions. Scoring: the repo's `finqa_equal` for GSM8K and SVAMP; `answers_match` for TabMWP (fractions
+compared as numbers, text compared case-insensitively).
 
 ## Phase 3: baselines (E1 Vanilla, E2 PoT)
 
-Run in Colab (T4) with `notebooks/02b_phase3_batched_compare.ipynb`, or from the command line:
+**What it does.** E1 asks for the answer directly; E2 (Program-of-Thought) asks for a Python program and
+runs it. The PoT answers are the starting point of CRITIC.
 
-```bash
-python -m scripts.run_experiment --dataset gsm8k --method direct --n 200 --load_in_4bit   # E1
-python -m scripts.run_experiment --dataset gsm8k --method pot    --n 200 --load_in_4bit   # E2
-```
+**Steps**
+1. Open `notebooks/02b_phase3_batched_compare.ipynb` in Colab (T4), add the Secrets, choose
+   Runtime > Run all. Results are saved to Google Drive `MyDrive/critic_results/` after every batch, so
+   a disconnected run continues where it stopped.
+2. Or from the command line:
+   ```bash
+   python -m scripts.run_experiment --dataset gsm8k --method direct --n 200 --load_in_4bit   # E1
+   python -m scripts.run_experiment --dataset gsm8k --method pot    --n 200 --load_in_4bit   # E2
+   ```
+3. Repeat for `svamp` and `tabmwp`. On a T4: about 2-4 minutes (E1) and 11-27 minutes (E2) per dataset.
+4. Check the printed accuracy against the paper (table above) and write it in the run log of
+   `reports/reproduction_notes.md`.
 
-Output: `results/raw/<dataset>_test_n200_<method>.jsonl`, one line per question (question, gold answer,
-program, execution report, prediction, tokens, seconds). Re-running the same command resumes.
-Change `--tag` (or the file name) whenever the loader, prompts or scoring change.
+**Output.** `<dataset>_test_n200_<method>.jsonl`, one line per question: question, gold answer, program,
+execution report, prediction, tokens, seconds. Re-running the same command resumes. **Change the file
+name (`--tag`) whenever the loader, prompts or scoring change**, otherwise resume mixes two runs.
 
-Files used as Phase 4 input: `gsm8k_test_n200_pot_batched.jsonl`, `svamp_test_n200_pot_batched.jsonl`,
-`tabmwp_test_n200_pot_v2.jsonl` (in Google Drive `MyDrive/critic_results/` and the Kaggle dataset
-`critic-results`).
+**Files used as Phase 4 input:** `gsm8k_test_n200_pot_batched.jsonl`, `svamp_test_n200_pot_batched.jsonl`,
+`tabmwp_test_n200_pot_v2.jsonl` (Google Drive `MyDrive/critic_results/` and the Kaggle dataset
+`critic-results`). The TabMWP `_batched` files are superseded (old scoring, two runs mixed).
 
 ## Phase 4: CRITIC (E3 without tool, E4 with tool)
 
-CRITIC starts from the PoT answers and runs 4 rounds of: critique the program (with the execution result
-for E4, without it for E3), write a new program, run it. Settings follow the repo's
-`scripts/run_program_critic.sh`: temperature 0.5, 500 tokens for the critique, 400 for the program.
+**What it does.** Starting from the PoT answers, CRITIC runs 4 rounds of: critique the program (E4 sees
+the execution result, E3 does not), write a new program, run it. Settings follow the repo's
+`scripts/run_program_critic.sh`: temperature 0.5, 500 tokens for the critique, 400 for the program, all
+4 rounds always run. Scoring follows the repo's `evaluate.py`: **CRITIC** stops when an answer repeats
+three times in a row; **CRITIC\*** (oracle upper bound) stops at the first correct answer.
 
-Run on **Kaggle, GPU T4 x2** with `notebooks/03b-phase4-critic-keep-examples.ipynb`
-(E4 on GPU 0, E3 on GPU 1; Save Version -> Save & Run All (Commit); about 7 hours per 200 questions).
-From the command line:
+**Steps (Kaggle, GPU T4 x2)**
+1. One-time setup: phone-verify the Kaggle account; create a Kaggle dataset `critic-results` with the
+   three PoT files above; in the notebook add it as **Input**, choose Accelerator **GPU T4 x2**, Internet
+   **on**, and add the Secrets `HF_TOKEN` and `GITHUB_TOKEN`.
+2. Import `notebooks/03b-phase4-critic-keep-examples.ipynb` from GitHub. In Step 1 of the notebook set
+   `TAG = "_r4k"` and `JOBS` to **one dataset per run** (E4 on GPU 0, E3 on GPU 1), for example
+   `[("svamp", "critic"), ("svamp", "critic_no-tool")]`.
+3. First run Steps 1-6 by hand with `RUN_TIMING_TEST = True`: tests print `34 passed`, and the timing
+   summary must show no "longest prompt" warnings and never drop GSM8K example 1.
+4. Stop the session, set `RUN_TIMING_TEST = False`, then **Save Version > Save & Run All (Commit)**. It runs
+   for up to 12 hours with the laptop off (about 7 hours for 200 GSM8K questions). Kaggle's GPU quota is
+   weekly (your profile shows when it resets).
+5. When it finishes, download `phase4_results.zip` from the Output tab and copy the `.jsonl` files to
+   `MyDrive/critic_results/`.
+6. Evaluate and log:
+   ```bash
+   python -m src.evaluation.critic_eval results/raw/gsm8k_test_n200_critic_r4k.jsonl   # CRITIC and CRITIC*, printed like the repo
+   python -m scripts.summarize_critic   results/raw/gsm8k_test_n200_critic_r4k.jsonl   # + right/wrong transitions, regression, cost
+   ```
+   Then tick the **Step 4.3 sanity checks** in `reports/reproduction_notes.md` and add the run-log row.
+7. Re-make the report figures from all results files:
+   ```bash
+   python -m scripts.make_figures --results "G:/My Drive/critic_results" --out results/figures
+   ```
 
+Command-line equivalent of one job:
 ```bash
 python -m scripts.run_experiment --dataset gsm8k --method critic \
     --pot_file results/raw/gsm8k_test_n200_pot_batched.jsonl --out_dir results/raw --tag _r4k --load_in_4bit
-python -m scripts.run_experiment --dataset gsm8k --method critic_no-tool \
-    --pot_file results/raw/gsm8k_test_n200_pot_batched.jsonl --out_dir results/raw --tag _r4k --load_in_4bit
 ```
 
-Output: `results/raw/gsm8k_test_n200_critic_r4k.jsonl` (each line: the 5 answers, round 0 = PoT, plus
-programs, critiques, tokens, seconds, and which few-shot examples were dropped).
+**Output.** `<dataset>_test_n200_critic_r4k.jsonl` (E4) and `..._critic_no-tool_r4k.jsonl` (E3); each line
+holds the 5 answers (round 0 = PoT), the 5 programs and execution reports, the 4 critiques, tokens,
+seconds, and which few-shot examples were dropped.
 
-Evaluate:
+**Status.** GSM8K done (E4 18.0%, E3 17.0%); SVAMP and TabMWP are waiting for Kaggle GPU quota.
 
-```bash
-python -m src.evaluation.critic_eval results/raw/gsm8k_test_n200_critic_r4k.jsonl   # CRITIC and CRITIC*, like the repo
-python -m scripts.summarize_critic   results/raw/gsm8k_test_n200_critic_r4k.jsonl   # + transitions, regression, cost
-```
-
-Important detail: LLaMA-2 reads at most 4,096 tokens, and the GSM8K CRITIC prompt plus the question
-and a 500-token critique often does not fit. We then drop the longest *wrong-program* few-shot example and
-never the examples whose program is already correct (GSM8K example 1, SVAMP examples 2 and 4).
-Dropping example 1 instead (run `_r4`) made CRITIC break 24% of correct answers; see the notes.
+**Important detail: fitting into 4,096 tokens.** LLaMA-2 reads at most 4,096 tokens, and the GSM8K
+CRITIC prompt plus the question and a 500-token critique does not fit in about 92% of rounds. We then
+drop the longest *wrong-program* few-shot example (GSM8K example 4) and never the examples whose program
+is already correct (GSM8K example 1, SVAMP examples 2 and 4). Dropping example 1 instead (first run
+`_r4`, notebook `03-phase4-critic.ipynb`) made CRITIC break 24% of correct answers and end below PoT;
+see `reports/reproduction_notes.md`.
 
 ## Phase 5 (in progress): confidence gate
 
