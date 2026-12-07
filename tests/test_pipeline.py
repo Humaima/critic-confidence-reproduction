@@ -59,3 +59,21 @@ def test_oracle_stop_rule():
     # CRITIC*: stop at first correct iteration and pad.
     sample = {"pred": [5, 7, 7, 7, 5], "gt": 5}
     assert per_iteration_correct(sample, oracle=True) == [True, True, True, True, True]
+
+def test_dev_never_overlaps_the_test_pilot():
+    # Phase 5 thresholds are tuned on dev, so no dev question may be in the 200-question test pilot
+    for name in ("gsm8k", "svamp", "tabmwp"):
+        pilot = load_dataset(name, split="test", n=200, seed=0)
+        dev = load_dataset(name, split="dev")
+        # compare content, not ids: GSM8K ids are row numbers in two different files (train vs test),
+        # and TabMWP reuses question templates ("Is the function linear?") with different tables
+        same = {(r["question"], r["table"]) for r in pilot} & {(r["question"], r["table"]) for r in dev}
+        assert not same, (name, len(same))
+
+
+def test_svamp_dev_is_200_questions_and_pilot_is_unchanged():
+    dev = load_dataset("svamp", split="dev")
+    assert len(dev) == 200 and len({r["id"] for r in dev}) == 200
+    # the test pilot must stay exactly the same, or the Phase 3-4 results would no longer match
+    pilot = load_dataset("svamp", split="test", n=200, seed=0)
+    assert [r["id"] for r in pilot][:3] == ["svamp_439", "svamp_621", "svamp_160"]

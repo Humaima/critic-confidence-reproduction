@@ -116,14 +116,26 @@ _LOADERS = {
 }
 
 
+# The 200-question test pilot used for every reported result: load_dataset(name, "test", n=200, seed=0)
+PILOT_N, PILOT_SEED = 200, 0
+
+
 def load_dataset(name, split="test", n=-1, seed=0):
     fn, test_key, dev_key = _LOADERS[name]
     key = test_key if split == "test" else dev_key
     rows = fn(_download(key))
     if split == "dev":
-        cap = {"gsm8k": 300, "svamp": 200, "tabmwp": None}[name]
-        if cap:
-            rows = rows[:cap]
+        if name == "svamp":
+            # SVAMP has only one file, so dev and test come from the same 1,000 questions.
+            # Dev = the first 200 questions (in file order) that are NOT in the test pilot,
+            # so Phase 5 thresholds are never tuned on test questions. (The old dev set, the
+            # first 200 rows, shared 37 questions with the pilot.)
+            pilot = {r["id"] for r in load_dataset("svamp", "test", n=PILOT_N, seed=PILOT_SEED)}
+            rows = [r for r in rows if r["id"] not in pilot][:200]
+        else:
+            cap = {"gsm8k": 300, "tabmwp": None}[name]   # gsm8k: train set; tabmwp: its own dev1k file
+            if cap:
+                rows = rows[:cap]
     if n > 0:
         rng = random.Random(seed)
         rng.shuffle(rows)

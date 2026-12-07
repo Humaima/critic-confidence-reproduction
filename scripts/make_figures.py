@@ -4,7 +4,8 @@ Usage (repo root):
     python -m scripts.make_figures --results "G:/My Drive/critic_results" --out results/figures
 
 Figure 1  Phase 3 baselines: Vanilla and PoT, ours vs paper, all three datasets
-Figure 2  GSM8K: accuracy after each CRITIC round (CRITIC and CRITIC*), E4 and E3, with PoT and the paper
+Figure 2  Accuracy after each CRITIC round (CRITIC and CRITIC*), E4 and E3, one panel per dataset,
+          with the paper's PoT start and CRITIC / CRITIC* end points
 Figure 3  GSM8K: effect of which few-shot examples are kept (run _r4 vs _r4k)
 Re-run after the SVAMP and TabMWP CRITIC runs: Figure 2 then also draws those datasets if their files exist.
 """
@@ -82,6 +83,7 @@ def figure2(results, out):
     fig, axes = plt.subplots(1, len(datasets), figsize=(max(6.4, 4.4 * len(datasets)), 4.8), squeeze=False)
     for ax, ds in zip(axes[0], datasets):
         rounds = [0, 1, 2, 3, 4]
+        ends = []                                     # end-of-line values, labelled below without overlap
         for method, color, name in (("critic", OURS, "E4 CRITIC"), ("critic_no-tool", E3, "E3 no tool")):
             f = os.path.join(results, f"{ds}_test_n200_{method}_r4k.jsonl")
             if not os.path.exists(f):
@@ -91,20 +93,29 @@ def figure2(results, out):
             ax.plot(rounds, c, color=color, linewidth=2, marker="o", markersize=5, label=f"{name}: CRITIC")
             ax.plot(rounds, o, color=color, linewidth=2, linestyle="--", marker="o", markersize=5,
                     markerfacecolor="white", label=f"{name}: CRITIC* (oracle)")
-            ax.annotate(f"{c[-1]:.1f}", (4, c[-1]), xytext=(6, 0), textcoords="offset points", va="center", fontsize=8, color=INK)
-            ax.annotate(f"{o[-1]:.1f}", (4, o[-1]), xytext=(6, 0), textcoords="offset points", va="center", fontsize=8, color=INK)
+            ends += [c[-1], o[-1]]
         p = PAPER_T9[ds]
+        ax.scatter([-0.45], [p["PoT"]], marker="D", s=36, facecolor="white", edgecolor=PAPER, linewidth=1.5,
+                   zorder=3, label="Paper PoT (start)")
+        ax.annotate(f"paper PoT {p['PoT']}", (-0.45, p["PoT"]), xytext=(8, 0), textcoords="offset points",
+                    va="center", fontsize=7.5, color=MUTED)
         ax.scatter([4.45, 4.45], [p["CRITIC"], p["CRITIC*"]], marker="D", s=36, color=PAPER, zorder=3,
                    label="Paper CRITIC / CRITIC* (round 4)")
+        # label our round-4 values, pushed apart so close values (e.g. 33.5 and 33.0) do not overlap
+        lo, hi = ax.get_ylim(); gap = 0.045 * (hi - lo); placed = []
+        for v in sorted(set(ends)):
+            y = max([v] + [q + gap for q in placed[-1:]])
+            placed.append(y)
+            ax.annotate(f"{v:.1f}", (4, v), xytext=(4.12, y), textcoords="data", va="center", fontsize=8, color=INK)
         ax.annotate(f"paper {p['CRITIC']}", (4.45, p["CRITIC"]), xytext=(-8, -12), textcoords="offset points", ha="right", fontsize=7.5, color=MUTED)
         ax.annotate(f"paper {p['CRITIC*']}", (4.45, p["CRITIC*"]), xytext=(-8, 4), textcoords="offset points", ha="right", fontsize=7.5, color=MUTED)
         ax.set_xticks(rounds); ax.set_xticklabels(["0\n(PoT)", "1", "2", "3", "4"])
-        ax.set_xlim(-0.2, 4.9); ax.set_xlabel("Correction round", color=INK); ax.set_ylabel("Accuracy (%)", color=INK)
+        ax.set_xlim(-0.7, 4.9); ax.set_xlabel("Correction round", color=INK); ax.set_ylabel("Accuracy (%)", color=INK)
         ax.set_title(f"{NAMES[ds]}: accuracy after each CRITIC round", loc="left", fontsize=11, color=INK)
         style(ax)
     handles, labels = axes[0][0].get_legend_handles_labels()
-    fig.legend(handles, labels, frameon=False, fontsize=8, loc="lower center", ncol=2)
-    fig.tight_layout(rect=(0, 0.2, 1, 1))
+    fig.legend(handles, labels, frameon=False, fontsize=8, loc="lower center", ncol=3)
+    fig.tight_layout(rect=(0, 0.1, 1, 1))
     fig.savefig(os.path.join(out, "fig2_critic_by_round.png"), dpi=300); plt.close(fig)
 
 
