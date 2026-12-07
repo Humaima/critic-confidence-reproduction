@@ -87,7 +87,7 @@ src/
   evaluation/answer_parser.py answers_match (TabMWP: fractions as numbers, text ignoring capitals)
   evaluation/metrics.py       stop rule and correction analysis (Member 2)
   evaluation/critic_eval.py   CRITIC / CRITIC* scoring, copied line by line from the official evaluate.py
-tests/                        34 tests that run without a GPU (they use fake models)
+tests/                        36 tests that run without a GPU (they use fake models)
 ```
 
 ## Setup
@@ -98,7 +98,7 @@ cd critic-confidence-reproduction
 git checkout dev
 pip install -r requirement.txt                 # on Kaggle, skip torch (see notebook 03b, Step 3)
 python -m src.data.dataset_loader --download   # datasets go to data/raw/
-python -m pytest tests -q                      # should say 34 passed; no GPU needed
+python -m pytest tests -q                      # should say 36 passed; no GPU needed
 ```
 
 To use the model, accept the licence on [meta-llama/Llama-2-7b-hf](https://huggingface.co/meta-llama/Llama-2-7b-hf) and create a Hugging Face **Read** token. The notebooks read two secrets, `HF_TOKEN` and `GITHUB_TOKEN`, from Colab or Kaggle Secrets. Never commit a token.
@@ -120,7 +120,7 @@ To use the model, accept the licence on [meta-llama/Llama-2-7b-hf](https://huggi
 
 **How to run it**
 1. `python -m src.data.dataset_loader --download` downloads GSM8K (1,319 test questions), SVAMP (all 1,000) and TabMWP (`problems_test1k.json`) into `data/raw/`.
-2. `python -m pytest tests -q` should say **34 passed**.
+2. `python -m pytest tests -q` should say **36 passed**.
 3. `python -m scripts.check_prompt_overlap` lists test questions that also appear in the prompt examples (7 GSM8K, 3 SVAMP, 2 TabMWP; only 2 of them are in our 200-question pilots).
 
 **Good to know.** `load_dataset(name, split="test", n=200, seed=0)` gives every method the same random 200 questions. Each one looks like `{id, question, gt, table, table_title}`. GSM8K and SVAMP answers are checked with the repo's `finqa_equal`. TabMWP uses `answers_match`, which compares fractions as numbers and text without caring about capital letters.
@@ -152,7 +152,7 @@ To use the model, accept the licence on [meta-llama/Llama-2-7b-hf](https://huggi
 **How to run it (Kaggle, 2x T4 GPUs)**
 1. One-time setup: verify your phone number on Kaggle. Make a Kaggle dataset called `critic-results` with the three PoT files above. In the notebook, add that dataset as an **Input**, choose **GPU T4 x2**, turn **Internet on**, and add the secrets `HF_TOKEN` and `GITHUB_TOKEN`.
 2. Import `notebooks/03b-phase4-critic-keep-examples.ipynb` from GitHub. In Step 1 of the notebook keep `TAG = "_r4k"` and set `JOBS` to **one dataset per run**, for example `[("svamp", "critic"), ("svamp", "critic_no-tool")]`. E4 then runs on GPU 0 and E3 on GPU 1 at the same time.
-3. The first time, run Steps 1-6 by hand with `RUN_TIMING_TEST = True`. The tests should say `34 passed`, and the timing summary should show no "longest prompt" warnings and never leave out GSM8K example 1.
+3. The first time, run Steps 1-6 by hand with `RUN_TIMING_TEST = True`. The tests should say `36 passed`, and the timing summary should show no "longest prompt" warnings and never leave out GSM8K example 1.
 4. Stop the session, set `RUN_TIMING_TEST = False`, and click **Save Version > Save & Run All (Commit)**. It keeps running for up to 12 hours with your laptop off. Our run times: GSM8K 6.8 h, SVAMP 3.0 h, TabMWP 3.8 h. Kaggle's GPU hours are a weekly allowance (your profile shows when it resets).
 5. To carry on from an earlier run, add that run's **Notebook output** as an extra input. Step 1 copies the finished questions in.
 6. When it is done, download `phase4_results.zip` from the Output tab and copy the `.jsonl` files to `MyDrive/critic_results/`.
@@ -183,7 +183,7 @@ The plan:
 
 1. Give each program a confidence score. The model answers a multiple-choice question about its own answer (A to D, from "absolutely correct" to "absolutely wrong", like Appendix D.1 of the paper), and we take a weighted average of the option probabilities.
 2. Keep a correction only if its confidence beats the old program's by a set margin.
-3. Choose that margin on dev questions only, never on the test questions.
+3. Choose that margin on dev questions only, never on the test questions (dev questions never overlap the 200-question test pilot; see `data/README.md`).
 4. Try the rule first on the saved Phase 4 files (no GPU needed), then do the final GPU runs.
 
 ## Team and branches

@@ -16,7 +16,7 @@ All numbers are accuracy in %, on the same 200 test questions per dataset. Phase
 
 The results files themselves (`*.jsonl`) are not in git. Phase 3 files are in Google Drive (`MyDrive/critic_results/`) and Phase 4 files are in the Kaggle notebook outputs.
 
-Still to do for Phase 4: download the SVAMP and TabMWP `_r4k` files, read 5 records of each by eye, check the crash rate, and re-make the figures (see the checklist at the end).
+Phase 4 is complete. All six `_r4k` files were checked on 2026-12-07 (see the checklist at the end), and Figure 2 now shows all three datasets.
 
 ## Where we did things differently from the paper
 
@@ -40,6 +40,7 @@ Most of these are small and do not change the method. The ones that matter most 
 | SVAMP test set | not stated | all 1,000 questions; our pilot is a random 200 | SVAMP has no official test split |
 | TabMWP test set | not stated | `problems_test1k.json`; our pilot is a random 200 | cost; still to confirm with the instructor |
 | **Test size** | full test sets | **the same random 200 questions per dataset** (`n=200, seed=0`) for every method | GPU time. It means our numbers can be off by a few points by chance (see "How sure are we?" below) |
+| Dev questions (Phase 5 tuning) | - | GSM8K: 300 train questions; TabMWP: `problems_dev1k.json`; SVAMP: the first 200 questions that are not in the test pilot (fixed 2026-12-07; before, 37 of 200 were also pilot questions) | thresholds must never be tuned on test questions |
 | Questions also in the prompts | - | 7 GSM8K, 3 SVAMP and 2 TabMWP test questions also appear in the few-shot examples (`scripts/check_prompt_overlap.py`). Only 2 are in our pilots (`gsm8k_19`, `svamp_507`), so at most 0.5 points | kept, as in the paper |
 
 ## How sure are we?
@@ -123,9 +124,11 @@ Run times on Kaggle (both GPUs at once): GSM8K 6.8 h, SVAMP 3.0 h, TabMWP 3.8 h.
 6. **The tool barely helps this 7B model.** With and without the execution result, CRITIC ends within 1 point on every dataset (GSM8K 18.0 vs 17.0, SVAMP 39.0 vs 40.0, TabMWP 33.5 vs 33.0). That is well inside chance. The paper has no "without tool" number for LLaMA-2 (only for GPT-3 and ChatGPT in Table 2, where removing the tool makes CRITIC worse), so we cannot compare directly.
 7. **Which examples the model sees matters a lot.** In our first GSM8K run (`_r4`), the prompt cutting removed the only example where the program is correct and is kept. The model then rewrote code in 91% of rounds, broke 24% of right answers and ended below PoT (14.0). With that example kept (`_r4k`): code changed in 64% of rounds, 15% broken, CRITIC above PoT (18.0).
 8. **Most of CRITIC's effect happens early on GSM8K.** For 140 of 200 GSM8K questions (E4) the answer is the same in rounds 0, 1 and 2, so the stop rule freezes it there. 18 stop at round 3, 23 at round 4, and 19 never repeat three times (their round 4 answer counts). On TabMWP, E4 accuracy kept rising until round 4 (27.0, 28.0, 30.5, 31.5, 33.5), so more rounds help there.
-9. **New programs crash more often than PoT programs (GSM8K).** In each round 11-13% of E4 answers are empty (12-15% for E3), compared with 5% for PoT. Almost all are NameError (E4: 76 of 85): when the model rewrites a program it renames or forgets variables. A crash does not lower the CRITIC score (the previous answer is kept), but the round is wasted. Not yet checked for SVAMP and TabMWP.
-10. **Critiques fit in the length limit (GSM8K).** Critiques are about 600 characters long (90% are under 1,000). None ran into the next part of the prompt: 0 of 800 critiques contain "Here's" and 0 of 800 new programs contain a closing code fence, for both E4 and E3.
+9. **New programs often fail to give an answer, most of all on TabMWP.** Share of empty answers per round (round 0 = PoT, then rounds 1-4), E4: GSM8K 5 / 11.5 / 11 / 13 / 11.5%; SVAMP 0 / 2.5 / 2.5 / 1 / 2%; TabMWP 21.5 / 37.5 / 31.5 / 34 / 34%. E3 is similar. Almost all failures are NameError (GSM8K E4 76 of 85, SVAMP E4 all 15, TabMWP E4 169 of 240 crashes, plus 34 programs that ran but never set `answer`): when the model rewrites a program it renames or forgets variables. An empty answer does not lower the CRITIC score (the previous answer is kept), but the round is wasted, and on TabMWP about a third of all rounds are wasted this way.
+10. **Critiques and programs stop where they should (all datasets).** 0 of 800 critiques contain "Here's" and 0 of 800 new programs contain a closing code fence, in all six files. GSM8K critiques are about 600 characters long (90% under 1,000).
 11. **Cost.** On a T4 in 4-bit, CRITIC takes about 1-2 minutes and 15,000-28,000 tokens per question (8 model calls with long prompts). GSM8K is the slowest because its prompt is the longest.
+12. **13% of TabMWP PoT programs ran but never gave an answer.** The 21.5% empty answers at round 0 are 17 programs that crashed (the 8.5% from Phase 3) plus 26 that ran fine but never set `answer`. These programs simply stop early (for example `start_time = 9`, `end_time = 1`, then nothing). The most likely cause is the PoT stop rule, which ends the program at the first blank line (same as the official code); LLaMA-2 often leaves a blank line inside a program. This probably explains part of our 9-point TabMWP PoT gap. Not fixed, because the official code uses the same stop rule.
+13. **The model's critiques are not a reliable judge.** Reading records: a SVAMP critique called "-31 cards" a "reasonable result", and a TabMWP critique said "There is no problem with the above code" before the model rewrote it anyway. SVAMP critiques say the code is correct in 550 of 800 rounds. When a critique says "correct" but the answer still changes, the change breaks and fixes about equally often (SVAMP E4: 7 and 7; all six files: 16 and 17). So for Phase 5, the words of the critique are not a useful keep-or-change signal; the gate should use the model's answer probabilities (Appendix D.1) instead.
 
 ## Figures for the report
 
@@ -135,10 +138,10 @@ Made from the results files with:
 python -m scripts.make_figures --results "G:/My Drive/critic_results" --out results/figures
 ```
 
-Re-run this after copying the SVAMP and TabMWP `_r4k` files into `G:/My Drive/critic_results`, so Figure 2 includes them.
+Figure 2 draws a panel for every dataset whose `_r4k` files are in the results folder.
 
 - `results/figures/fig1_phase3_baselines.png`: Vanilla and PoT, ours vs the paper, all three datasets.
-- `results/figures/fig2_critic_by_round.png`: accuracy after each CRITIC round (CRITIC and CRITIC*, E4 and E3) with the paper's numbers. Currently GSM8K only.
+- `results/figures/fig2_critic_by_round.png`: accuracy after each CRITIC round (CRITIC and CRITIC*, E4 and E3), one panel per dataset, with the paper's PoT start and its CRITIC / CRITIC* end points. Updated 2026-12-07 with all three datasets.
 - `results/figures/fig3_prompt_example_effect.png`: GSM8K E4, first run (`_r4`) vs final run (`_r4k`).
 
 ## Summary against the paper (LLaMA-2-7B, Table 9)
@@ -165,8 +168,8 @@ Tick each box when done.
 | --- | --- | --- | --- | --- | --- | --- |
 | 200 rows, 5 answers each (round 0 = PoT) | [x] | [x] | [x] | [x] | [x] | [x] |
 | Round 0 accuracy = Phase 3 PoT accuracy | [x] 16.5 | [x] 16.5 | [x] 43.0 | [x] 43.0 | [x] 27.0 | [x] 27.0 |
-| Read 5 records by eye: the critique ends before "Here's a better solution", the program ends before the closing backticks | [x] (also checked by script: 0 of 800 problems) | [x] same | [ ] | [ ] | [ ] | [ ] |
+| Read 5 records by eye: the critique ends before "Here's a better solution", the program ends before the closing backticks | [x] (also checked by script: 0 of 800 problems) | [x] same | [x] (script: 0 of 800) | [x] same | [x] same | [x] same |
 | No "longest prompt" warnings; no correct-program example left out (GSM8K 1; SVAMP 2, 4) | [x] only ex. 4 left out | [x] only ex. 4 | [x] nothing left out | [x] nothing left out | [x] nothing left out | [x] nothing left out |
 | E4 at or above PoT, and E3 not above E4 (same direction as the paper) | [x] 18.0 >= 16.5; 17.0 <= 18.0 | | [ ] no: 39.0 < 43.0, and E3 40.0 > E4 39.0 (a finding, see point 4) | | [x] 33.5 >= 27.0; 33.0 <= 33.5 | |
-| Crash rate of new programs (empty answers per round) | [x] rounds 1-4: 11.5 / 11.0 / 13.0 / 11.5% (PoT: 5% empty) | [x] 14.0 / 14.0 / 12.0 / 14.5% | [ ] | [ ] | [ ] | [ ] |
+| Crash rate of new programs (empty answers per round) | [x] rounds 1-4: 11.5 / 11.0 / 13.0 / 11.5% (PoT: 5% empty) | [x] 14.0 / 14.0 / 12.0 / 14.5% | [x] 2.5 / 2.5 / 1.0 / 2.0% (PoT 0%) | [x] 2.0 / 2.5 / 1.0 / 4.0% | [x] 37.5 / 31.5 / 34.0 / 34.0% (PoT 21.5%) | [x] 37.0 / 39.5 / 31.5 / 31.0% |
 | Logged here and in `results/tables/README.md` | [x] | [x] | [x] | [x] | [x] | [x] |
