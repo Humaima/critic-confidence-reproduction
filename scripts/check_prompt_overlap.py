@@ -20,7 +20,10 @@ from src.data.dataset_loader import load_dataset
 PROMPT_ROOT = Path("prompts")
 DATASETS = ("gsm8k", "svamp", "tabmwp")
 
-_TABMWP_SUFFIX = re.compile(r"\s*Please select from the following options:.*$", re.S)
+_TABMWP_SUFFIX = re.compile(
+    r"\s*(?:Please select from the following options:|Choose from the the options:).*$",
+    re.S,
+)
 
 
 def _normalise(text: str) -> str:
