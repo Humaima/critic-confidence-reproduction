@@ -212,7 +212,7 @@ def run_critic(llm, dataset_name, pot_file, out_path, use_tool=True, max_iter=4,
         print(f"Resuming: {len(done)} already in {out_path}, {len(todo)} to go")
 
     with open(out_path, "a", encoding="utf-8") as writer, \
-            tqdm(total=len(todo), desc=f"{dataset_name}-{critic_type}") as bar:
+            tqdm(total=len(todo), desc=f"{dataset_name}-{critic_type}{'' if gate is None else '+gate'}") as bar:
         for start in range(0, len(todo), batch_size):
             batch = todo[start:start + batch_size]
             t0 = time.time()
@@ -222,7 +222,9 @@ def run_critic(llm, dataset_name, pot_file, out_path, use_tool=True, max_iter=4,
             for r in results:
                 r["latency_s"] = round(r.get("latency_s", 0) + per_question, 2)   # PoT time + CRITIC time
                 r.pop("is_correct", None)             # Phase 3 field; use is_correct_initial
-                r["critic_type"] = critic_type
+                r["critic_type"] = critic_type if gate is None else "critic_gate"
+                if gate is not None:
+                    r["gate_margin"] = getattr(gate, "accept_margin", None)
                 r["is_correct_initial"] = answers_match(r["pred"][0], r["gt"], dataset_name)
                 writer.write(json.dumps(r) + "\n")
             writer.flush()

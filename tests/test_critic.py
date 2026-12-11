@@ -211,6 +211,30 @@ def test_gate_accepts_good_change_and_skips_same_answer_in_accepted():
                                 "proposed_pred": 12.0, "accepted": True}
 
 
+def test_real_confidence_gate_in_run_critic(tmp_path):
+    from src.methods.confidence_gate import ConfidenceGate
+
+    class RatingLLM(ScriptedLLM):
+        """Rates the program shown last in the prompt: 'answer = 12' sure-right, anything else sure-wrong."""
+        def option_logprobs(self, prompt, options):
+            code = prompt.rsplit("```python\n", 1)[-1]
+            good = code.startswith("answer = 12")
+            return {"A": 0.0 if good else -50.0, "B": -50.0, "C": -50.0, "D": -50.0 if good else 0.0}
+
+    pot_file, out = tmp_path / "pot.jsonl", tmp_path / "gate.jsonl"
+    with open(pot_file, "w") as f:
+        f.write(json.dumps(pot("gsm8k_1", "apples", "answer = 12", 12.0, 12.0)) + "\n")   # right, then
+        f.write(json.dumps(pot("gsm8k_2", "pears", "answer = 7", 7.0, 12.0)) + "\n")      # wrong at start
+    llm = RatingLLM({"apples": ["answer = 13"], "pears": ["answer = 12"]})
+    run_critic(llm, "gsm8k", str(pot_file), str(out), gate=ConfidenceGate(llm, accept_margin=0.1, few_shot=""))
+    apples, pears = [json.loads(l) for l in open(out)]
+    assert apples["pred"] == [12.0] * 5 and not any(apples["accepted"])    # the break is rejected every round
+    assert pears["pred"] == [7.0] + [12.0] * 4 and pears["accepted"] == [True]
+    assert apples["critic_type"] == "critic_gate" and apples["gate_margin"] == 0.1
+    s = summarize([apples, pears])
+    assert s["right_to_wrong"] == 0 and s["gate_accepted"] == 1 and s["gate_rejected"] == 4
+
+
 def test_no_gate_records_have_no_gate_fields():
     llm = ScriptedLLM({"apples": ["answer = 12"]})
     [r] = critic_batch(llm, PROMPT, [pot("gsm8k_1", "apples", "answer = 7", 7.0, 12.0)], max_iter=1)

@@ -6,7 +6,8 @@ wrong, D: absolutely wrong). Weighted expected score -> confidence in [0, 1].
 The gate keeps a revision only when its confidence clearly beats the previous
 answer's.
 
-Phase 5, Member 2. Integration into critic_one() is Member 1's task.
+Phase 5, Member 2. Plugged into the CRITIC loop by Member 1 (Step 5.3): critic_batch(..., gate=...)
+in src/methods/critic.py, and `--method critic_gate --margin M` in scripts/run_experiment.py.
 """
 import math
 
