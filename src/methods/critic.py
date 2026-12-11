@@ -129,9 +129,19 @@ def _gen(llm, prompts, max_new_tokens, temperature, stop):
 
 
 def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.5, early_stop=False,
-                 keep=()):
-    """Run CRITIC on a list of PoT records, all rounds of a batch together."""
+                 keep=(), gate=None):
+    """Run CRITIC on a list of PoT records, all rounds of a batch together.
+
+    gate (Phase 5, optional): an object with decide(s, old, new) -> (accept, conf_old, conf_new, rule),
+    where old/new are (code, report, pred). It is asked only when the model proposed different code.
+    A rejected change repeats the old answer, so two rejections in a row trigger the normal stop rule.
+    gate=None is plain CRITIC (Phase 4), unchanged.
+    """
     states = [_start_state(s) for s in samples]
+    if gate is not None:
+        for s in states:
+            s["accepted"] = []             # per gated change (not 'same_answer'): kept or not
+            s["gate_log"] = []             # per gate call: rule, both confidences, proposed answer
     for itr in range(1, max_iter + 1):
         active = [s for s in states if s["stopped_at"] is None]
         if not active:
@@ -162,8 +172,17 @@ def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.
             s["tool_calls"] += 1
             pred = floatify_ans(pred)
             corrected = code != s["code"][base_idx].strip()
+            old = (s["code"][base_idx], s["report"][base_idx], s["pred"][base_idx])
             if not corrected:                                    # no correction proposed
-                code, report, pred = s["code"][base_idx], s["report"][base_idx], s["pred"][base_idx]
+                code, report, pred = old
+            elif gate is not None:                               # Phase 5: keep or change?
+                accept, c_old, c_new, rule = gate.decide(s, old, (code, report, pred))
+                if rule != "same_answer":
+                    s["accepted"].append(accept)
+                s["gate_log"].append({"iter": itr, "rule": rule, "conf_old": c_old, "conf_new": c_new,
+                                      "proposed_pred": pred, "accepted": accept})
+                if not accept:
+                    code, report, pred = old                     # keep the previous answer
             s["code"].append(code); s["report"].append(report); s["pred"].append(pred)
             s["corrected"].append(corrected)
             if early_stop and has_stopped(s["pred"]):
@@ -177,7 +196,7 @@ def critic_batch(llm, prompt, samples, use_tool=True, max_iter=4, temperature=0.
 
 
 def run_critic(llm, dataset_name, pot_file, out_path, use_tool=True, max_iter=4, temperature=0.5,
-               batch_size=4, early_stop=False, n=-1):
+               batch_size=4, early_stop=False, n=-1, gate=None):
     """Read Phase 3 PoT records, run CRITIC, append one record per question to out_path."""
     critic_type = "critic" if use_tool else "critic_no-tool"
     prompt = load_prompt(dataset_name, critic_type)
@@ -198,7 +217,7 @@ def run_critic(llm, dataset_name, pot_file, out_path, use_tool=True, max_iter=4,
             batch = todo[start:start + batch_size]
             t0 = time.time()
             results = critic_batch(llm, prompt, batch, use_tool, max_iter, temperature, early_stop,
-                                   keep=KEEP_EXAMPLES.get(dataset_name, ()))
+                                   keep=KEEP_EXAMPLES.get(dataset_name, ()), gate=gate)
             per_question = (time.time() - t0) / len(batch)
             for r in results:
                 r["latency_s"] = round(r.get("latency_s", 0) + per_question, 2)   # PoT time + CRITIC time
