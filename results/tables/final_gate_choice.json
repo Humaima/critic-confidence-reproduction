@@ -1,0 +1,18 @@
+{
+ "estimator": "options",
+ "margin": 0.1,
+ "dev_mean_auroc": 0.619,
+ "dev_mean_accuracy": 33.67,
+ "compared": {
+  "options": {
+   "mean_auroc": 0.619,
+   "shared_margin": 0.1,
+   "mean_accuracy": 33.67
+  },
+  "yesno": {
+   "mean_auroc": 0.622,
+   "shared_margin": 0.02,
+   "mean_accuracy": 33.67
+  }
+ }
+}
