@@ -92,13 +92,40 @@ CRITIC* (the best case) stops at the first right answer, so it can only go up.
 
 Our first GSM8K run (`_r4`, not used) left out the only "the code is correct" example from the prompt. It ended at 14.0% with 24.2% of right answers broken (8 of 33) and code changed in 90.6% of rounds. Details in `reports/reproduction_notes.md`.
 
-## Table D: Confidence threshold study (Phase 5, dev questions only)
+## Table D: Choosing the gate margin (Phase 5, dev questions only)
 
-| Threshold | Accuracy | Correction success | Regression | Acceptance rate |
+I chose the margin on 200 **dev** questions per dataset, never on the test questions. Plain CRITIC (E4) ran once on the dev questions, the model scored the confidence of every program, and `scripts/tune_gate.py` replayed the gate for each margin. A change is kept only if its confidence beats the kept program's by at least the margin. The files are in `results/dev/` and the full output is in `results/tables/gate_margins.json`.
+
+**Summary (accuracy %, dev):**
+
+| Method | GSM8K | SVAMP | TabMWP |
+| --- | --- | --- | --- |
+| PoT (start) | 16.0 | 43.5 | 36.0 |
+| Plain CRITIC (margin -1) | 16.0 | 38.5 | 39.0 |
+| Crash-fix only (margin 99, no confidence) | 16.0 | 43.5 | 39.5 |
+| **Gate, margin 0.1 (chosen)** | **16.5** | **44.0** | **40.5** |
+| Any round right (upper limit, CRITIC*-style) | 22.0 | 46.0 | 50.5 |
+| Confidence AUROC (0.5 = guessing) | 0.648 | 0.621 | 0.587 |
+
+**Every margin** (accuracy / wrong answers fixed / right answers broken / regression %):
+
+| Margin | GSM8K acc / fixed / broken / regr. % | SVAMP acc / fixed / broken / regr. % | TabMWP acc / fixed / broken / regr. % | Mean acc |
 | --- | --- | --- | --- | --- |
-| Threshold 1 | Phase 5 | Phase 5 | Phase 5 | Phase 5 |
-| Threshold 2 | Phase 5 | Phase 5 | Phase 5 | Phase 5 |
-| Threshold 3 | Phase 5 | Phase 5 | Phase 5 | Phase 5 |
+| -1 (plain CRITIC) | 16.0 / 9 / 9 / 28.1 | 38.5 / 4 / 14 / 16.1 | 39.0 / 20 / 14 / 19.4 | 31.17 |
+| 0 | 16.5 / 6 / 5 / 15.6 | 40.5 / 4 / 10 / 11.5 | 40.5 / 12 / 3 / 4.2 | 32.50 |
+| 0.02 | 15.5 / 3 / 4 / 12.5 | 42.0 / 3 / 6 / 6.9 | 41.0 / 11 / 1 / 1.4 | 32.83 |
+| 0.05 | 16.0 / 1 / 1 / 3.1 | 42.5 / 2 / 4 / 4.6 | 40.5 / 10 / 1 / 1.4 | 33.00 |
+| **0.1 (chosen)** | 16.5 / 1 / 0 / 0.0 | 44.0 / 1 / 0 / 0.0 | 40.5 / 9 / 0 / 0.0 | 33.67 |
+| 0.15 | 16.5 / 1 / 0 / 0.0 | 43.5 / 0 / 0 / 0.0 | 40.5 / 9 / 0 / 0.0 | 33.50 |
+| 0.2 | 16.5 / 1 / 0 / 0.0 | 43.5 / 0 / 0 / 0.0 | 39.5 / 7 / 0 / 0.0 | 33.17 |
+| 0.3 | 16.0 / 0 / 0 / 0.0 | 43.5 / 0 / 0 / 0.0 | 39.5 / 7 / 0 / 0.0 | 33.00 |
+| 99 (crash-fix only) | 16.0 / 0 / 0 / 0.0 | 43.5 / 0 / 0 / 0.0 | 39.5 / 7 / 0 / 0.0 | 33.00 |
+
+What I take from it:
+- I use **one margin, 0.1, for all three datasets**. It has the best mean dev accuracy (33.67). Picking a margin per dataset fitted noise: when I split dev in half at random, GSM8K's best margin kept changing.
+- At 0.1 no right answer is broken on dev (regression 0%, plain CRITIC: 16-28%), and SVAMP goes from 38.5 to 44.0.
+- But the gate keeps only 4-8% of the answer changes. The crash-fix-only rule, which uses no confidence at all, is almost as good (1, 1 and 2 questions fewer). The confidence score is weak (AUROC 0.59-0.65), so most of the gain comes from blocking changes.
+- These numbers come from a replay, so they are an estimate. The number I report is a real gated run on the test questions (Table E, step 5.5).
 
 ## Test questions that also appear in the prompts
 

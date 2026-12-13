@@ -106,3 +106,28 @@ def test_score_confidence_scores_each_program_once_and_resumes(tmp_path):
     assert [g["id"] for g in got] == ["gsm8k_1", "gsm8k_2"]
     assert got[0]["conf"] == [0.5, 0.5, None, 0.5, 0.5]       # crash -> None
     assert CountingGate.calls == 2 + 1                         # q1: 5.0 and 7.0 (rounds 3-4 repeat round 1); q2: once
+
+
+# ---- Phase 5 improvements: crash-fix-only baseline, AUROC, shared margin ----
+from src.methods.gate_replay import CRASH_ONLY, conf_auroc, pick_shared_margin
+
+
+def test_crash_only_margin_keeps_only_crash_fixes():
+    good_fix = row([3.0, 5.0, 5.0, 5.0, 5.0], [0.1, 0.99, 0.99, 0.99, 0.99])     # very confident fix
+    crash_fix = row([None, 5.0, 5.0, 5.0, 5.0], [None, 0.2, 0.2, 0.2, 0.2],
+                    reports=["NameError('x')"] + ["Done"] * 4)
+    assert replay_row(good_fix, CRASH_ONLY)[0][-1] == 3.0                        # blocked
+    assert replay_row(crash_fix, CRASH_ONLY)[0][-1] == 5.0                       # kept
+
+
+def test_conf_auroc():
+    perfect = [row([5.0, 3.0], [0.9, 0.1]), row([2.0, 5.0], [0.2, 0.8])]
+    assert conf_auroc(perfect, "gsm8k") == 1.0
+    flat = [row([5.0, 3.0], [0.5, 0.5])]
+    assert conf_auroc(flat, "gsm8k") == 0.5
+
+
+def test_shared_margin_uses_the_mean_over_datasets():
+    a = [{"margin": 0.0, "accuracy": 50.0, "regression %": 5.0}, {"margin": 0.1, "accuracy": 48.0, "regression %": 0.0}]
+    b = [{"margin": 0.0, "accuracy": 30.0, "regression %": 9.0}, {"margin": 0.1, "accuracy": 36.0, "regression %": 0.0}]
+    assert pick_shared_margin({"x": a, "y": b}) == 0.1                           # mean 42 beats mean 40

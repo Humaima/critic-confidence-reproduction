@@ -1,0 +1,327 @@
+{
+ "options": {
+  "datasets": {
+   "gsm8k": {
+    "file": "gsm8k_dev_n200_critic_r4k_conf.jsonl",
+    "auroc": 0.648,
+    "best_margin": 0.1,
+    "table": [
+     {
+      "margin": -1.0,
+      "accuracy": 16.0,
+      "start (PoT)": 16.0,
+      "fixed (w->r)": 9,
+      "broken (r->w)": 9,
+      "correction success %": 5.4,
+      "regression %": 28.1,
+      "changes accepted %": 66.1,
+      "gate decisions": 254
+     },
+     {
+      "margin": 0.0,
+      "accuracy": 16.5,
+      "start (PoT)": 16.0,
+      "fixed (w->r)": 6,
+      "broken (r->w)": 5,
+      "correction success %": 3.6,
+      "regression %": 15.6,
+      "changes accepted %": 29.6,
+      "gate decisions": 287
+     },
+     {
+      "margin": 0.02,
+      "accuracy": 15.5,
+      "start (PoT)": 16.0,
+      "fixed (w->r)": 3,
+      "broken (r->w)": 4,
+      "correction success %": 1.8,
+      "regression %": 12.5,
+      "changes accepted %": 16.8,
+      "gate decisions": 303
+     },
+     {
+      "margin": 0.05,
+      "accuracy": 16.0,
+      "start (PoT)": 16.0,
+      "fixed (w->r)": 1,
+      "broken (r->w)": 1,
+      "correction success %": 0.6,
+      "regression %": 3.1,
+      "changes accepted %": 7.5,
+      "gate decisions": 320
+     },
+     {
+      "margin": 0.1,
+      "accuracy": 16.5,
+      "start (PoT)": 16.0,
+      "fixed (w->r)": 1,
+      "broken (r->w)": 0,
+      "correction success %": 0.6,
+      "regression %": 0.0,
+      "changes accepted %": 3.7,
+      "gate decisions": 321
+     },
+     {
+      "margin": 0.15,
+      "accuracy": 16.5,
+      "start (PoT)": 16.0,
+      "fixed (w->r)": 1,
+      "broken (r->w)": 0,
+      "correction success %": 0.6,
+      "regression %": 0.0,
+      "changes accepted %": 3.1,
+      "gate decisions": 325
+     },
+     {
+      "margin": 0.2,
+      "accuracy": 16.5,
+      "start (PoT)": 16.0,
+      "fixed (w->r)": 1,
+      "broken (r->w)": 0,
+      "correction success %": 0.6,
+      "regression %": 0.0,
+      "changes accepted %": 2.8,
+      "gate decisions": 327
+     },
+     {
+      "margin": 0.3,
+      "accuracy": 16.0,
+      "start (PoT)": 16.0,
+      "fixed (w->r)": 0,
+      "broken (r->w)": 0,
+      "correction success %": 0.0,
+      "regression %": 0.0,
+      "changes accepted %": 1.5,
+      "gate decisions": 331
+     },
+     {
+      "margin": 99.0,
+      "accuracy": 16.0,
+      "start (PoT)": 16.0,
+      "fixed (w->r)": 0,
+      "broken (r->w)": 0,
+      "correction success %": 0.0,
+      "regression %": 0.0,
+      "changes accepted %": 1.5,
+      "gate decisions": 331
+     }
+    ]
+   },
+   "svamp": {
+    "file": "svamp_dev_n200_critic_r4k_conf.jsonl",
+    "auroc": 0.621,
+    "best_margin": 0.1,
+    "table": [
+     {
+      "margin": -1.0,
+      "accuracy": 38.5,
+      "start (PoT)": 43.5,
+      "fixed (w->r)": 4,
+      "broken (r->w)": 14,
+      "correction success %": 3.5,
+      "regression %": 16.1,
+      "changes accepted %": 83.5,
+      "gate decisions": 79
+     },
+     {
+      "margin": 0.0,
+      "accuracy": 40.5,
+      "start (PoT)": 43.5,
+      "fixed (w->r)": 4,
+      "broken (r->w)": 10,
+      "correction success %": 3.5,
+      "regression %": 11.5,
+      "changes accepted %": 38.0,
+      "gate decisions": 100
+     },
+     {
+      "margin": 0.02,
+      "accuracy": 42.0,
+      "start (PoT)": 43.5,
+      "fixed (w->r)": 3,
+      "broken (r->w)": 6,
+      "correction success %": 2.7,
+      "regression %": 6.9,
+      "changes accepted %": 24.3,
+      "gate decisions": 111
+     },
+     {
+      "margin": 0.05,
+      "accuracy": 42.5,
+      "start (PoT)": 43.5,
+      "fixed (w->r)": 2,
+      "broken (r->w)": 4,
+      "correction success %": 1.8,
+      "regression %": 4.6,
+      "changes accepted %": 12.3,
+      "gate decisions": 130
+     },
+     {
+      "margin": 0.1,
+      "accuracy": 44.0,
+      "start (PoT)": 43.5,
+      "fixed (w->r)": 1,
+      "broken (r->w)": 0,
+      "correction success %": 0.9,
+      "regression %": 0.0,
+      "changes accepted %": 4.9,
+      "gate decisions": 142
+     },
+     {
+      "margin": 0.15,
+      "accuracy": 43.5,
+      "start (PoT)": 43.5,
+      "fixed (w->r)": 0,
+      "broken (r->w)": 0,
+      "correction success %": 0.0,
+      "regression %": 0.0,
+      "changes accepted %": 0.7,
+      "gate decisions": 149
+     },
+     {
+      "margin": 0.2,
+      "accuracy": 43.5,
+      "start (PoT)": 43.5,
+      "fixed (w->r)": 0,
+      "broken (r->w)": 0,
+      "correction success %": 0.0,
+      "regression %": 0.0,
+      "changes accepted %": 0.0,
+      "gate decisions": 150
+     },
+     {
+      "margin": 0.3,
+      "accuracy": 43.5,
+      "start (PoT)": 43.5,
+      "fixed (w->r)": 0,
+      "broken (r->w)": 0,
+      "correction success %": 0.0,
+      "regression %": 0.0,
+      "changes accepted %": 0.0,
+      "gate decisions": 150
+     },
+     {
+      "margin": 99.0,
+      "accuracy": 43.5,
+      "start (PoT)": 43.5,
+      "fixed (w->r)": 0,
+      "broken (r->w)": 0,
+      "correction success %": 0.0,
+      "regression %": 0.0,
+      "changes accepted %": 0.0,
+      "gate decisions": 150
+     }
+    ]
+   },
+   "tabmwp": {
+    "file": "tabmwp_dev_n200_critic_r4k_conf.jsonl",
+    "auroc": 0.587,
+    "best_margin": 0.02,
+    "table": [
+     {
+      "margin": -1.0,
+      "accuracy": 39.0,
+      "start (PoT)": 36.0,
+      "fixed (w->r)": 20,
+      "broken (r->w)": 14,
+      "correction success %": 15.6,
+      "regression %": 19.4,
+      "changes accepted %": 34.8,
+      "gate decisions": 468
+     },
+     {
+      "margin": 0.0,
+      "accuracy": 40.5,
+      "start (PoT)": 36.0,
+      "fixed (w->r)": 12,
+      "broken (r->w)": 3,
+      "correction success %": 9.4,
+      "regression %": 4.2,
+      "changes accepted %": 14.1,
+      "gate decisions": 498
+     },
+     {
+      "margin": 0.02,
+      "accuracy": 41.0,
+      "start (PoT)": 36.0,
+      "fixed (w->r)": 11,
+      "broken (r->w)": 1,
+      "correction success %": 8.6,
+      "regression %": 1.4,
+      "changes accepted %": 11.8,
+      "gate decisions": 500
+     },
+     {
+      "margin": 0.05,
+      "accuracy": 40.5,
+      "start (PoT)": 36.0,
+      "fixed (w->r)": 10,
+      "broken (r->w)": 1,
+      "correction success %": 7.8,
+      "regression %": 1.4,
+      "changes accepted %": 9.5,
+      "gate decisions": 507
+     },
+     {
+      "margin": 0.1,
+      "accuracy": 40.5,
+      "start (PoT)": 36.0,
+      "fixed (w->r)": 9,
+      "broken (r->w)": 0,
+      "correction success %": 7.0,
+      "regression %": 0.0,
+      "changes accepted %": 7.5,
+      "gate decisions": 507
+     },
+     {
+      "margin": 0.15,
+      "accuracy": 40.5,
+      "start (PoT)": 36.0,
+      "fixed (w->r)": 9,
+      "broken (r->w)": 0,
+      "correction success %": 7.0,
+      "regression %": 0.0,
+      "changes accepted %": 6.7,
+      "gate decisions": 508
+     },
+     {
+      "margin": 0.2,
+      "accuracy": 39.5,
+      "start (PoT)": 36.0,
+      "fixed (w->r)": 7,
+      "broken (r->w)": 0,
+      "correction success %": 5.5,
+      "regression %": 0.0,
+      "changes accepted %": 5.3,
+      "gate decisions": 511
+     },
+     {
+      "margin": 0.3,
+      "accuracy": 39.5,
+      "start (PoT)": 36.0,
+      "fixed (w->r)": 7,
+      "broken (r->w)": 0,
+      "correction success %": 5.5,
+      "regression %": 0.0,
+      "changes accepted %": 3.9,
+      "gate decisions": 512
+     },
+     {
+      "margin": 99.0,
+      "accuracy": 39.5,
+      "start (PoT)": 36.0,
+      "fixed (w->r)": 7,
+      "broken (r->w)": 0,
+      "correction success %": 5.5,
+      "regression %": 0.0,
+      "changes accepted %": 3.7,
+      "gate decisions": 512
+     }
+    ]
+   }
+  },
+  "shared_margin": 0.1,
+  "mean_auroc": 0.619,
+  "mean_accuracy_at_shared_margin": 33.67
+ }
+}

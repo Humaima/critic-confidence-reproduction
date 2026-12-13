@@ -37,6 +37,8 @@ def main():
                     help="stop a question once its answer repeats 3 times (faster; CRITIC* not comparable)")
     ap.add_argument("--margin", type=float, default=0.0,
                     help="critic_gate: keep a change only if conf_new - conf_old >= margin (pick on dev only)")
+    ap.add_argument("--estimator", default="options", choices=["options", "yesno"],
+                    help="critic_gate: which confidence prompt the gate uses (choose on dev only)")
     ap.add_argument("--load_in_4bit", action="store_true")
     args = ap.parse_args()
 
@@ -58,6 +60,8 @@ def main():
     else:
         prefix = f"{args.dataset}_{args.split}_n{args.n if args.n > 0 else 'all'}"
     method_name = args.method + (f"_m{args.margin:g}" if args.method == "critic_gate" else "")
+    if args.method == "critic_gate" and args.estimator != "options":
+        method_name += f"_{args.estimator}"
     out_path = os.path.join(args.out_dir, f"{prefix}_{method_name}{args.tag}.jsonl")
     if args.method in ("direct", "pot"):
         from src.data.dataset_loader import load_dataset
@@ -70,7 +74,7 @@ def main():
         gate = None
         if args.method == "critic_gate":
             from src.methods.confidence_gate import ConfidenceGate
-            gate = ConfidenceGate(llm, accept_margin=args.margin)
+            gate = ConfidenceGate(llm, accept_margin=args.margin, estimator=args.estimator)
         run_critic(llm, args.dataset, args.pot_file, out_path,
                    use_tool=(args.method != "critic_no-tool"), max_iter=args.max_iter,
                    temperature=args.temperature, batch_size=args.batch_size,

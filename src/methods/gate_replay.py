@@ -23,7 +23,8 @@ margin = -1 accepts every non-crashing change, which gives exactly the plain CRI
 """
 from src.evaluation.critic_eval import get_metrics, score_sample
 
-DEFAULT_MARGINS = (-1.0, 0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3)
+CRASH_ONLY = 99.0   # a margin no change can reach: only crash fixes are kept (baseline with no confidence)
+DEFAULT_MARGINS = (-1.0, 0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, CRASH_ONLY)
 
 
 def _ok(pred, report):
@@ -87,6 +88,35 @@ def evaluate_margin(rows, margin):
 
 def sweep(rows, margins=DEFAULT_MARGINS):
     return [evaluate_margin(rows, m) for m in margins]
+
+
+def conf_auroc(rows, dataset):
+    """How well the confidence ranks right programs above wrong ones (0.5 = guessing, 1 = perfect).
+    Uses every scored program in every round; ties count half."""
+    from src.evaluation.answer_parser import answers_match
+    right, wrong = [], []
+    for r in rows:
+        for p, c in zip(r["pred"], r["conf"]):
+            if c is not None:
+                (right if answers_match(p, r["gt"], dataset) else wrong).append(c)
+    if not right or not wrong:
+        return float("nan")
+    wrong.sort()
+    import bisect
+    wins = sum(bisect.bisect_left(wrong, c) + 0.5 * (bisect.bisect_right(wrong, c) - bisect.bisect_left(wrong, c))
+               for c in right)
+    return round(wins / (len(right) * len(wrong)), 3)
+
+
+def pick_shared_margin(tables):
+    """One margin for all datasets: highest mean dev accuracy; ties -> lower mean regression,
+    then the smaller margin. tables = {dataset: sweep(...)} over the same margins."""
+    margins = [t["margin"] for t in next(iter(tables.values()))]
+    def score(i):
+        acc = sum(tab[i]["accuracy"] for tab in tables.values()) / len(tables)
+        reg = sum(tab[i]["regression %"] for tab in tables.values()) / len(tables)
+        return (round(acc, 4), -reg, -margins[i])
+    return margins[max(range(len(margins)), key=score)]
 
 
 def pick_margin(table):
