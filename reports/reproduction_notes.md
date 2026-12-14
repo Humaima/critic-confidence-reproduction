@@ -212,10 +212,10 @@ Tick each box when done.
 
 | Check | GSM8K E4 | GSM8K E3 | SVAMP E4 | SVAMP E3 | TabMWP E4 | TabMWP E3 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 200 rows, 5 answers each (round 0 = PoT) | [x] | [x] | [x] | [x] | [x] | [x] |
+| 200 rows, 5 answers each (round 0 = PoT) | [x] 200 rows, 200 unique ids; 5 `pred`/`code`/`report`, 4 `critiques` each | [x] same | [x] same | [x] same | [x] same | [x] same |
 | Round 0 accuracy = Phase 3 PoT accuracy | [x] 16.5 | [x] 16.5 | [x] 43.0 | [x] 43.0 | [x] 27.0 | [x] 27.0 |
 | Read 5 records by eye: the critique ends before "Here's a better solution", the program ends before the closing backticks | [x] (also checked by script: 0 of 800 problems) | [x] same | [x] (script: 0 of 800) | [x] same | [x] same | [x] same |
 | No "longest prompt" warnings; no correct-program example left out (GSM8K 1; SVAMP 2, 4) | [x] only ex. 4 left out | [x] only ex. 4 | [x] nothing left out | [x] nothing left out | [x] nothing left out | [x] nothing left out |
 | E4 at or above PoT, and E3 not above E4 (same direction as the paper) | [x] 18.0 >= 16.5; 17.0 <= 18.0 | | [ ] no: 39.0 < 43.0, and E3 40.0 > E4 39.0 (a finding, see point 4) | | [x] 33.5 >= 27.0; 33.0 <= 33.5 | |
 | Crash rate of new programs (empty answers per round) | [x] rounds 1-4: 11.5 / 11.0 / 13.0 / 11.5% (PoT: 5% empty) | [x] 14.0 / 14.0 / 12.0 / 14.5% | [x] 2.5 / 2.5 / 1.0 / 2.0% (PoT 0%) | [x] 2.0 / 2.5 / 1.0 / 4.0% | [x] 37.5 / 31.5 / 34.0 / 34.0% (PoT 21.5%) | [x] 37.0 / 39.5 / 31.5 / 31.0% |
-| Logged here and in `results/tables/README.md` | [x] | [x] | [x] | [x] | [x] | [x] |
+| Logged here and in `results/tables/README.md` | [x] run log; README Tables A, C (E4) and per-round table | [x] run log; README Tables A, C (E3) and per-round table | [x] same as GSM8K E4 | [x] same as GSM8K E3 | [x] same as GSM8K E4 | [x] same as GSM8K E3 |
