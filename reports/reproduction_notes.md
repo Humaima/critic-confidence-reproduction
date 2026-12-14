@@ -1,6 +1,6 @@
 # Reproduction notes
 
-This file is our lab notebook. It records every run we did, every place where we had to do something differently from the CRITIC paper, and what we learned. Last updated: 2026-12-07.
+This file is our lab notebook. It records every run we did, every place where we had to do something differently from the CRITIC paper, and what we learned. Last updated: 2026-12-14.
 
 ## Where we are
 
@@ -10,13 +10,13 @@ This file is our lab notebook. It records every run we did, every place where we
 | 3 | E2 PoT | done (16.5) | done (43.0) | done (27.0, `_v2`) |
 | 4 | E3 CRITIC without the tool | done (17.0) | done (40.0) | done (33.0) |
 | 4 | E4 CRITIC | done (18.0) | done (39.0) | done (33.5) |
-| 5 | E5 CRITIC + confidence gate | in progress | - | - |
+| 5 | E5 CRITIC + confidence gate (margin 0.1) | done (18.5) | done (44.0) | done (31.5) |
 
 All numbers are accuracy in %, on the same 200 test questions per dataset. Phase 4 numbers are from the final runs (files ending `_r4k`).
 
-The results files themselves (`*.jsonl`) are not in git. Phase 3 files are in Google Drive (`MyDrive/critic_results/`) and Phase 4 files are in the Kaggle notebook outputs.
+Phase 3 and 4 results files (`*.jsonl`) are not in git: Phase 3 files are in Google Drive (`MyDrive/critic_results/`) and Phase 4 files are in the Kaggle notebook outputs and my `critic-results` Kaggle dataset. Phase 5 files are in git: dev files in `results/dev/`, test files in `results/test/`.
 
-Phase 4 is complete. All six `_r4k` files were checked on 2026-12-07 (see the checklist at the end), and Figure 2 now shows all three datasets.
+Phase 4 and Phase 5 are complete. All six `_r4k` files were checked on 2026-12-07 (see the checklist at the end), and Figure 2 now shows all three datasets.
 
 ## Where we did things differently from the paper
 
@@ -130,6 +130,42 @@ Run times on Kaggle (both GPUs at once): GSM8K 6.8 h, SVAMP 3.0 h, TabMWP 3.8 h.
 12. **13% of TabMWP PoT programs ran but never gave an answer.** The 21.5% empty answers at round 0 are 17 programs that crashed (the 8.5% from Phase 3) plus 26 that ran fine but never set `answer`. These programs simply stop early (for example `start_time = 9`, `end_time = 1`, then nothing). The most likely cause is the PoT stop rule, which ends the program at the first blank line (same as the official code); LLaMA-2 often leaves a blank line inside a program. This probably explains part of our 9-point TabMWP PoT gap. Not fixed, because the official code uses the same stop rule.
 13. **The model's critiques are not a reliable judge.** Reading records: a SVAMP critique called "-31 cards" a "reasonable result", and a TabMWP critique said "There is no problem with the above code" before the model rewrote it anyway. SVAMP critiques say the code is correct in 550 of 800 rounds. When a critique says "correct" but the answer still changes, the change breaks and fixes about equally often (SVAMP E4: 7 and 7; all six files: 16 and 17). So for Phase 5, the words of the critique are not a useful keep-or-change signal; the gate should use the model's answer probabilities (Appendix D.1) instead.
 
+## Phase 5: CRITIC with the confidence gate (E5)
+
+### How the gate works
+
+After each CRITIC round, the gate decides whether to keep the new program or the previous one:
+1. the new program crashed or gave no answer -> keep the old one;
+2. the old program had crashed -> keep the new one;
+3. same answer -> keep the new one (nothing changes);
+4. otherwise keep the new program only if confidence(new) - confidence(old) >= margin.
+
+The confidence is Member 2's estimator: the model rates the program and its output as (A) absolutely correct ... (D) absolutely wrong, and the four probabilities are turned into a score from 0 to 1.
+
+### Phase 5 run log
+
+| Date | Notebook | What | Result |
+| --- | --- | --- | --- |
+| 2026-12-11/12 | `04_phase5_tune_gate` | PoT + plain CRITIC on 200 dev questions per dataset, confidence of every program, gate replayed for 8 margins | margin 0.1 best (dev 16.5 / 44.0 / 40.5), Table D |
+| 2026-12-13 | `05_phase5_estimators` | second estimator (yes/no) on the same dev files | no better (mean AUROC 0.622 vs 0.619), kept options + 0.1 |
+| 2026-12-13/14 | `06_phase5_gated_test` | real gated CRITIC on the 200 test questions | 18.5 / 44.0 / 31.5, 0 answers broken, Table E |
+
+The margin and the estimator were chosen on dev questions only, and the test run was done once.
+
+### What we learned in Phase 5
+
+1. **The gate does what it was built for: no right answer was broken on test.** Plain CRITIC broke 5 (GSM8K), 10 (SVAMP) and 16 (TabMWP) right answers; the gated run broke 0 on each. Regression fell from 12-30% to 0%.
+2. **That turns SVAMP around.** CRITIC lost 4 points on SVAMP (43.0 -> 39.0); with the gate it gains 1 (44.0). Gated vs plain CRITIC: 11 questions won, 1 lost, p = 0.006, the clearest result of the project.
+3. **GSM8K: a small, unclear gain** (18.0 -> 18.5, 8 won and 7 lost).
+4. **TabMWP: the gate blocks good fixes too** (33.5 -> 31.5, 20 won and 24 lost, within chance). The gate fixed 9 wrong answers where plain CRITIC fixed 29. On TabMWP the confidence accepted right proposals (5 of 42, 12%) less often than wrong ones (23 of 142, 16%), so it is no better than chance there.
+5. **The confidence score is weak.** On dev it ranks a right program above a wrong one only 59-65% of the time (AUROC 0.587-0.648). With margin 0.1 the gate keeps only a few changes, so most of its effect comes from blocking changes. A simple "keep only crash fixes" rule, which uses no confidence, comes close: on test (replayed on E4) it gives 16.5 / 43.0 / 32.0, against the gate's 18.5 / 44.0 / 31.5.
+6. **One margin for all datasets.** Choosing a margin per dataset fitted noise in 200 dev questions (GSM8K's best margin changed between random halves of dev), so I used 0.1 everywhere.
+7. **A yes/no confidence prompt did not help.** Same mean AUROC (0.622 vs 0.619) and the same mean dev accuracy, so I kept Member 2's A/B/C/D prompt.
+8. **Dev predicted the test pattern for GSM8K and SVAMP** (small gain, big SVAMP fix) **but not for TabMWP**, where plain CRITIC gained much more on test (+6.5) than on dev (+3.0), so blocking cost more on test.
+9. **The gate costs almost nothing.** The confidence is one forward pass per decision; tokens and time per question stayed within a few percent of E4 (GSM8K 120.5 vs 124.7 s, SVAMP 52.8 vs 56.7 s, TabMWP 77.5 vs 74.3 s).
+
+What I would do next: a confidence signal that works on table questions (for example, checking the answer against the table, or comparing the old and new program side by side), so the gate can keep TabMWP's good fixes and still block bad ones.
+
 ## Figures for the report
 
 Made from the results files with:
@@ -155,6 +191,7 @@ Figure 2 draws a panel for every dataset whose `_r4k` files are in the results f
 | CRITIC* (best case) | 22.0 / 24.3 | 46.5 / 51.3 | 45.0 / 55.3 |
 | CRITIC gain over PoT | +1.5 / +2.0 | -4.0 / +0.3 | +6.5 / +4.7 |
 | CRITIC* gain over PoT | +5.5 / +5.6 | +3.5 / +6.3 | +18.0 / +19.0 |
+| CRITIC + confidence gate (ours, E5) | 18.5 / not in paper | 44.0 / not in paper | 31.5 / not in paper |
 
 What reproduces, within chance: Vanilla on all three datasets; PoT on GSM8K and SVAMP; the size of the CRITIC and CRITIC* gains on GSM8K and TabMWP; the order of the gains across datasets.
 

@@ -1,0 +1,4 @@
+dataset,n,PoT,E4 plain CRITIC,crash-fix only (est.),E5 gated CRITIC,E5 CRITIC*,E4 fixed,E5 fixed,E4 broken,E5 broken,E4 regression %,E5 regression %,E5 vs E4 won,E5 vs E4 lost,sign test p,gate accepted,gate rejected
+gsm8k,200,16.5,18.0,16.5,18.5,18.5,8,4,5,0,15.2,0.0,8,7,1.0,18,223
+svamp,200,43.0,39.0,43.0,44.0,44.5,2,2,10,0,11.6,0.0,11,1,0.006,8,83
+tabmwp,200,27.0,33.5,32.0,31.5,33.0,29,9,16,0,29.6,0.0,20,24,0.652,54,431

@@ -175,6 +175,72 @@ def test_trimming_is_recorded_per_round():
     assert summarize([r])["rounds_with_trimmed_prompt_%"] == 100.0
 
 
+# ---- Phase 5: the gate inside the loop ----
+class FakeGate:
+    """Rule 'same_answer' when the answer does not change, else accept only answers in `good`."""
+    def __init__(self, good=()):
+        self.good, self.calls = set(good), 0
+
+    def decide(self, s, old, new):
+        self.calls += 1
+        if new[2] == old[2]:
+            return True, 0.5, 0.5, "same_answer"
+        ok = new[2] in self.good
+        return ok, 0.4, (0.9 if ok else 0.1), "margin"
+
+
+def test_gate_rejection_keeps_old_answer_and_triggers_stop():
+    llm = ScriptedLLM({"apples": ["answer = 13", "answer = 14"]})   # both would break a right answer
+    gate = FakeGate()
+    [r] = critic_batch(llm, PROMPT, [pot("gsm8k_1", "apples", "answer = 3 * 4", 12.0, 12.0)],
+                       early_stop=True, gate=gate)
+    assert r["pred"] == [12.0, 12.0, 12.0, 12.0, 12.0]
+    assert r["stopped_at"] == 2 and r["accepted"] == [False, False]   # two rejections = normal stop
+    assert [g["proposed_pred"] for g in r["gate_log"]] == [13.0, 14.0]
+    assert r["code"][1] == r["code"][2] == "answer = 3 * 4"
+
+
+def test_gate_accepts_good_change_and_skips_same_answer_in_accepted():
+    llm = ScriptedLLM({"apples": ["answer = 12", "answer = 6 * 2", "answer = 6 * 2"]})
+    [r] = critic_batch(llm, PROMPT, [pot("gsm8k_1", "apples", "answer = 3 + 4", 7.0, 12.0)],
+                       max_iter=3, gate=FakeGate(good={12.0}))
+    assert r["pred"] == [7.0, 12.0, 12.0, 12.0]
+    assert r["accepted"] == [True]                                    # round 2 is 'same_answer'
+    assert [g["rule"] for g in r["gate_log"]] == ["margin", "same_answer"]   # round 3: same code, no gate call
+    assert r["gate_log"][0] == {"iter": 1, "rule": "margin", "conf_old": 0.4, "conf_new": 0.9,
+                                "proposed_pred": 12.0, "accepted": True}
+
+
+def test_real_confidence_gate_in_run_critic(tmp_path):
+    from src.methods.confidence_gate import ConfidenceGate
+
+    class RatingLLM(ScriptedLLM):
+        """Rates the program shown last in the prompt: 'answer = 12' sure-right, anything else sure-wrong."""
+        def option_logprobs(self, prompt, options):
+            code = prompt.rsplit("```python\n", 1)[-1]
+            good = code.startswith("answer = 12")
+            return {"A": 0.0 if good else -50.0, "B": -50.0, "C": -50.0, "D": -50.0 if good else 0.0}
+
+    pot_file, out = tmp_path / "pot.jsonl", tmp_path / "gate.jsonl"
+    with open(pot_file, "w") as f:
+        f.write(json.dumps(pot("gsm8k_1", "apples", "answer = 12", 12.0, 12.0)) + "\n")   # right, then
+        f.write(json.dumps(pot("gsm8k_2", "pears", "answer = 7", 7.0, 12.0)) + "\n")      # wrong at start
+    llm = RatingLLM({"apples": ["answer = 13"], "pears": ["answer = 12"]})
+    run_critic(llm, "gsm8k", str(pot_file), str(out), gate=ConfidenceGate(llm, accept_margin=0.1, few_shot=""))
+    apples, pears = [json.loads(l) for l in open(out)]
+    assert apples["pred"] == [12.0] * 5 and not any(apples["accepted"])    # the break is rejected every round
+    assert pears["pred"] == [7.0] + [12.0] * 4 and pears["accepted"] == [True]
+    assert apples["critic_type"] == "critic_gate" and apples["gate_margin"] == 0.1
+    s = summarize([apples, pears])
+    assert s["right_to_wrong"] == 0 and s["gate_accepted"] == 1 and s["gate_rejected"] == 4
+
+
+def test_no_gate_records_have_no_gate_fields():
+    llm = ScriptedLLM({"apples": ["answer = 12"]})
+    [r] = critic_batch(llm, PROMPT, [pot("gsm8k_1", "apples", "answer = 7", 7.0, 12.0)], max_iter=1)
+    assert "gate_log" not in r and "accepted" not in r
+
+
 # ---- CRITIC / CRITIC* exactly as the repo's evaluate.py ----
 from src.evaluation.critic_eval import get_metrics, score_sample
 

@@ -135,3 +135,25 @@ def test_skip_when_not_confident():
     low = {"A": -50.0, "B": -50.0, "C": -50.0, "D": 0.0}
     gate = make_gate(low, skip=0.8)
     assert gate.should_skip(SAMPLE, "answer = 4", "Done", 4) is False
+
+# ---- second estimator: yes/no ----
+from src.methods.confidence_gate import ConfidenceGate as _Gate, confidence_from_yesno, YESNO_LINE
+
+
+def test_yesno_confidence_is_p_yes():
+    import math
+    assert abs(confidence_from_yesno({"A": math.log(0.6), "B": math.log(0.2)}) - 0.75) < 1e-9
+
+
+def test_yesno_gate_uses_its_own_prompt_and_two_options():
+    seen = {}
+
+    class FakeLLM:
+        def option_logprobs(self, prompt, options):
+            seen["prompt"], seen["options"] = prompt, options
+            return {"A": -0.1, "B": -2.5}
+
+    g = _Gate(FakeLLM(), estimator="yesno")
+    c = g.confidence({"question": "How many?", "table": None}, "answer = 3", "Done", 3.0)
+    assert seen["options"] == ["A", "B"] and seen["prompt"].endswith(YESNO_LINE)
+    assert "(A) yes (B) no" in g.few_shot and 0.9 < c < 1 and g.last_logprobs == {"A": -0.1, "B": -2.5}

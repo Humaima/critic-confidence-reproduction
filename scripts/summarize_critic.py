@@ -32,6 +32,8 @@ def summarize(rows):
     ww = n - rr - rw - wr
     ran = [len(r.get("corrected", [])) for r in rows]          # rounds actually generated
     changed = sum(sum(r.get("corrected", [])) for r in rows)
+    accepted = sum(sum(r.get("accepted", [])) for r in rows)              # Phase 5 gate only
+    rejected = sum(len(r.get("accepted", [])) for r in rows) - accepted
     return {
         "n": n,
         "accuracy_by_round": acc,
@@ -43,6 +45,8 @@ def summarize(rows):
         "regression_rate": round(100 * rw / max(rr + rw, 1), 1),           # of initially right, % broken
         "avg_rounds_run": round(sum(ran) / n, 2),
         "code_changed_%_of_rounds": round(100 * changed / max(sum(ran), 1), 1),
+        "gated": any("gate_log" in r for r in rows),
+        "gate_accepted": accepted, "gate_rejected": rejected,
         "avg_tool_calls": round(sum(r.get("tool_calls", 0) for r in rows) / n, 2),
         "avg_tokens": round(sum(r.get("tokens", 0) for r in rows) / n),
         "sec_per_question": round(sum(r.get("latency_s", 0) for r in rows) / n, 1),
@@ -65,6 +69,9 @@ def print_summary(path):
     print(f"  correction success {s['correction_success_rate']}% | regression {s['regression_rate']}%")
     print(f"  rounds run {s['avg_rounds_run']} | code changed in {s['code_changed_%_of_rounds']}% of rounds | "
           f"tool calls {s['avg_tool_calls']} | tokens {s['avg_tokens']} | {s['sec_per_question']} s/question")
+    if s["gated"]:
+        print(f"  gate: {s['gate_accepted']} changes accepted, {s['gate_rejected']} rejected "
+              f"(same-answer changes not counted)")
     print(f"  prompt trimmed to fit 4,096 tokens in {s['rounds_with_trimmed_prompt_%']}% of rounds; "
           f"rounds without each example: {s['dropped_by_example'] or 'none'}")
     return s
