@@ -167,6 +167,7 @@ What I take from it:
 - **On TabMWP the gate costs accuracy** (33.5 -> 31.5, within chance). Plain CRITIC fixes many TabMWP answers (29), and the gate blocked most of these good fixes too: it kept only 9. Here the confidence does not separate right from wrong at all: it accepted right answers less often (12%) than wrong ones (16%). Dev showed the same warning: TabMWP had the weakest confidence (AUROC 0.587).
 - **The confidence adds little over the simple rule.** Against crash-fix only, E5 is +2.0, +1.0 and -0.5 points. On GSM8K and SVAMP the confidence does prefer right answers (17% vs 6%, 60% vs 8%), but there are few right proposals to keep.
 - **Next step:** a better confidence signal is what would let the gate keep TabMWP's good fixes. The yes/no prompt I tried on dev was no better (Table D).
+- **Robustness check (exact matching).** The official scoring also accepts gold/100 and gold*100 with rounding (an answer of 0 counts as right for a gold answer of 4). Scored with exact matching, E4 -> E5 is 17.5 -> 17.0 (GSM8K), 38.0 -> 43.5 (SVAMP) and 30.0 -> 30.0 (TabMWP), and E5 still breaks 0 right answers (E4: 4, 11, 15). So the main claims hold, and the GSM8K and TabMWP differences are ties. Made by `python -m scripts.make_phase5_figures`; details in `reports/reproduction_notes.md` (Phase 5, point 10).
 
 ## Test questions that also appear in the prompts
 

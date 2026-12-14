@@ -163,6 +163,15 @@ The margin and the estimator were chosen on dev questions only, and the test run
 7. **A yes/no confidence prompt did not help.** Same mean AUROC (0.622 vs 0.619) and the same mean dev accuracy, so I kept Member 2's A/B/C/D prompt.
 8. **Dev predicted the test pattern for GSM8K and SVAMP** (small gain, big SVAMP fix) **but not for TabMWP**, where plain CRITIC gained much more on test (+6.5) than on dev (+3.0), so blocking cost more on test.
 9. **The gate costs almost nothing.** The confidence is one forward pass per decision; tokens and time per question stayed within a few percent of E4 (GSM8K 120.5 vs 124.7 s, SVAMP 52.8 vs 56.7 s, TabMWP 77.5 vs 74.3 s).
+10. **The main claims do not depend on how answers are scored.** The official CRITIC scoring (`finqa_equal`, which we copied unchanged) also accepts the gold answer divided or multiplied by 100, with rounding. So a wrong answer can count as right: for example, an answer of 0 counts as right when the gold answer is 4 (`gsm8k_628`). To check that our conclusions do not rest on this, `scripts/make_phase5_figures.py` scores E4 and E5 again with exact matching (same stop rule):
+
+    | Dataset | E4 official -> strict | E5 official -> strict | Broken E4 / E5 (strict) |
+    | --- | --- | --- | --- |
+    | GSM8K | 18.0 -> 17.5 | 18.5 -> 17.0 | 4 / 0 |
+    | SVAMP | 39.0 -> 38.0 | 44.0 -> 43.5 | 11 / 0 |
+    | TabMWP | 33.5 -> 30.0 | 31.5 -> 30.0 | 15 / 0 |
+
+    With exact matching the gate still breaks no right answers, and SVAMP still gains (+5.5 points). GSM8K (-0.5) and TabMWP (0.0) become ties, so part of the TabMWP loss in the official numbers comes from the scoring. We keep the official scoring for our main numbers, because the paper uses it, and report this as a robustness check.
 
 What I would do next: a confidence signal that works on table questions (for example, checking the answer against the table, or comparing the old and new program side by side), so the gate can keep TabMWP's good fixes and still block bad ones.
 
@@ -180,13 +189,26 @@ Figure 2 draws a panel for every dataset whose `_r4k` files are in the results f
 - `results/figures/fig2_critic_by_round.png`: accuracy after each CRITIC round (CRITIC and CRITIC*, E4 and E3), one panel per dataset, with the paper's PoT start and its CRITIC / CRITIC* end points. Updated 2026-12-07 with all three datasets.
 - `results/figures/fig3_prompt_example_effect.png`: GSM8K E4, first run (`_r4`) vs final run (`_r4k`).
 
+Phase 5 figures are made from the files in the repo (no Google Drive needed) with:
+
+```bash
+python -m scripts.make_phase5_figures
+```
+
+- `results/figures/fig4_fixed_vs_broken.png`: fixed and broken answers, E4 vs E5, per dataset. E5 breaks none.
+- `results/figures/fig5_dev_margin_sweep.png`: dev accuracy and regression for every margin; regression reaches 0 at the chosen 0.1.
+- `results/figures/fig6_confidence_right_vs_wrong.png`: confidence of right and wrong programs on dev; the two overlap a lot (AUROC 0.59-0.65).
+- `results/tables/phase5_examples.md`: questions the gate saved and good fixes it blocked, with confidence values (for the error analysis).
+
+In the report the figures are renumbered by order of appearance: margin sweep = Fig. 2, accuracy by round = Fig. 3, fixed vs broken = Fig. 4, confidence = Fig. 5 (Fig. 1 is the gate diagram).
+
 ## Summary against the paper (LLaMA-2-7B, Table 9)
 
 | Method | GSM8K ours / paper | SVAMP ours / paper | TabMWP ours / paper |
 | --- | --- | --- | --- |
 | Vanilla | 3.0 / 6.5 | 42.5 / 40.7 | 27.0 / 21.2 |
 | PoT | 16.5 / 18.7 | 43.0 / 45.0 | 27.0 / 36.3 |
-| CRITIC without the tool | 17.0 / not reported | 40.0 / not reported | 33.0 / not reported |
+| CRITIC without the tool | 17.0 / no paper number | 40.0 / no paper number | 33.0 / no paper number |
 | CRITIC | 18.0 / 20.7 | 39.0 / 45.3 | 33.5 / 41.0 |
 | CRITIC* (best case) | 22.0 / 24.3 | 46.5 / 51.3 | 45.0 / 55.3 |
 | CRITIC gain over PoT | +1.5 / +2.0 | -4.0 / +0.3 | +6.5 / +4.7 |
@@ -203,10 +225,10 @@ Tick each box when done.
 
 | Check | GSM8K E4 | GSM8K E3 | SVAMP E4 | SVAMP E3 | TabMWP E4 | TabMWP E3 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 200 rows, 5 answers each (round 0 = PoT) | [x] | [x] | [x] | [x] | [x] | [x] |
+| 200 rows, 5 answers each (round 0 = PoT) | [x] 200 rows, 200 unique ids; 5 `pred`/`code`/`report`, 4 `critiques` each | [x] same | [x] same | [x] same | [x] same | [x] same |
 | Round 0 accuracy = Phase 3 PoT accuracy | [x] 16.5 | [x] 16.5 | [x] 43.0 | [x] 43.0 | [x] 27.0 | [x] 27.0 |
 | Read 5 records by eye: the critique ends before "Here's a better solution", the program ends before the closing backticks | [x] (also checked by script: 0 of 800 problems) | [x] same | [x] (script: 0 of 800) | [x] same | [x] same | [x] same |
 | No "longest prompt" warnings; no correct-program example left out (GSM8K 1; SVAMP 2, 4) | [x] only ex. 4 left out | [x] only ex. 4 | [x] nothing left out | [x] nothing left out | [x] nothing left out | [x] nothing left out |
 | E4 at or above PoT, and E3 not above E4 (same direction as the paper) | [x] 18.0 >= 16.5; 17.0 <= 18.0 | | [ ] no: 39.0 < 43.0, and E3 40.0 > E4 39.0 (a finding, see point 4) | | [x] 33.5 >= 27.0; 33.0 <= 33.5 | |
 | Crash rate of new programs (empty answers per round) | [x] rounds 1-4: 11.5 / 11.0 / 13.0 / 11.5% (PoT: 5% empty) | [x] 14.0 / 14.0 / 12.0 / 14.5% | [x] 2.5 / 2.5 / 1.0 / 2.0% (PoT 0%) | [x] 2.0 / 2.5 / 1.0 / 4.0% | [x] 37.5 / 31.5 / 34.0 / 34.0% (PoT 21.5%) | [x] 37.0 / 39.5 / 31.5 / 31.0% |
-| Logged here and in `results/tables/README.md` | [x] | [x] | [x] | [x] | [x] | [x] |
+| Logged here and in `results/tables/README.md` | [x] run log; README Tables A, C (E4) and per-round table | [x] run log; README Tables A, C (E3) and per-round table | [x] same as GSM8K E4 | [x] same as GSM8K E3 | [x] same as GSM8K E4 | [x] same as GSM8K E3 |
