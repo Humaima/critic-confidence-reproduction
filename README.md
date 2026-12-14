@@ -36,7 +36,7 @@ Accuracy in %. Paper numbers are in brackets (CRITIC Appendix D.5, Table 9, LLaM
 | --- | --- | --- | --- |
 | E1 Vanilla: answer directly | 3.0 (6.5) | 42.5 (40.7) | 27.0 (21.2) |
 | E2 PoT: write a Python program | 16.5 (18.7) | 43.0 (45.0) | 27.0 (36.3) |
-| E3 CRITIC without the tool | 17.0 (not reported) | 40.0 (not reported) | 33.0 (not reported) |
+| E3 CRITIC without the tool | 17.0 (no paper number) | 40.0 (no paper number) | 33.0 (no paper number) |
 | E4 CRITIC | **18.0** (20.7) | **39.0** (45.3) | **33.5** (41.0) |
 | CRITIC* (best case, uses the right answer) | 22.0 (24.3) | 46.5 (51.3) | 45.0 (55.3) |
 | Change from PoT to CRITIC | +1.5 (+2.0) | -4.0 (+0.3) | +6.5 (+4.7) |
