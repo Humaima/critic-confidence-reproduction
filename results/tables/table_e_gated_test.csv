@@ -1,0 +1,4 @@
+dataset,n,PoT,E5 gated CRITIC,E5 fixed (w->r),E5 broken (r->w),E5 regression %
+gsm8k,200,16.5,18.5,4,0,0.0
+svamp,200,43.0,44.0,2,0,0.0
+tabmwp,200,27.0,31.5,9,0,0.0
