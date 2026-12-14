@@ -163,6 +163,15 @@ The margin and the estimator were chosen on dev questions only, and the test run
 7. **A yes/no confidence prompt did not help.** Same mean AUROC (0.622 vs 0.619) and the same mean dev accuracy, so I kept Member 2's A/B/C/D prompt.
 8. **Dev predicted the test pattern for GSM8K and SVAMP** (small gain, big SVAMP fix) **but not for TabMWP**, where plain CRITIC gained much more on test (+6.5) than on dev (+3.0), so blocking cost more on test.
 9. **The gate costs almost nothing.** The confidence is one forward pass per decision; tokens and time per question stayed within a few percent of E4 (GSM8K 120.5 vs 124.7 s, SVAMP 52.8 vs 56.7 s, TabMWP 77.5 vs 74.3 s).
+10. **The main claims do not depend on how answers are scored.** The official CRITIC scoring (`finqa_equal`, which we copied unchanged) also accepts the gold answer divided or multiplied by 100, with rounding. So a wrong answer can count as right: for example, an answer of 0 counts as right when the gold answer is 4 (`gsm8k_628`). To check that our conclusions do not rest on this, `scripts/make_phase5_figures.py` scores E4 and E5 again with exact matching (same stop rule):
+
+    | Dataset | E4 official -> strict | E5 official -> strict | Broken E4 / E5 (strict) |
+    | --- | --- | --- | --- |
+    | GSM8K | 18.0 -> 17.5 | 18.5 -> 17.0 | 4 / 0 |
+    | SVAMP | 39.0 -> 38.0 | 44.0 -> 43.5 | 11 / 0 |
+    | TabMWP | 33.5 -> 30.0 | 31.5 -> 30.0 | 15 / 0 |
+
+    With exact matching the gate still breaks no right answers, and SVAMP still gains (+5.5 points). GSM8K (-0.5) and TabMWP (0.0) become ties, so part of the TabMWP loss in the official numbers comes from the scoring. We keep the official scoring for our main numbers, because the paper uses it, and report this as a robustness check.
 
 What I would do next: a confidence signal that works on table questions (for example, checking the answer against the table, or comparing the old and new program side by side), so the gate can keep TabMWP's good fixes and still block bad ones.
 
