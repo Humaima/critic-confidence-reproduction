@@ -189,13 +189,26 @@ Figure 2 draws a panel for every dataset whose `_r4k` files are in the results f
 - `results/figures/fig2_critic_by_round.png`: accuracy after each CRITIC round (CRITIC and CRITIC*, E4 and E3), one panel per dataset, with the paper's PoT start and its CRITIC / CRITIC* end points. Updated 2026-12-07 with all three datasets.
 - `results/figures/fig3_prompt_example_effect.png`: GSM8K E4, first run (`_r4`) vs final run (`_r4k`).
 
+Phase 5 figures are made from the files in the repo (no Google Drive needed) with:
+
+```bash
+python -m scripts.make_phase5_figures
+```
+
+- `results/figures/fig4_fixed_vs_broken.png`: fixed and broken answers, E4 vs E5, per dataset. E5 breaks none.
+- `results/figures/fig5_dev_margin_sweep.png`: dev accuracy and regression for every margin; regression reaches 0 at the chosen 0.1.
+- `results/figures/fig6_confidence_right_vs_wrong.png`: confidence of right and wrong programs on dev; the two overlap a lot (AUROC 0.59-0.65).
+- `results/tables/phase5_examples.md`: questions the gate saved and good fixes it blocked, with confidence values (for the error analysis).
+
+In the report the figures are renumbered by order of appearance: margin sweep = Fig. 2, accuracy by round = Fig. 3, fixed vs broken = Fig. 4, confidence = Fig. 5 (Fig. 1 is the gate diagram).
+
 ## Summary against the paper (LLaMA-2-7B, Table 9)
 
 | Method | GSM8K ours / paper | SVAMP ours / paper | TabMWP ours / paper |
 | --- | --- | --- | --- |
 | Vanilla | 3.0 / 6.5 | 42.5 / 40.7 | 27.0 / 21.2 |
 | PoT | 16.5 / 18.7 | 43.0 / 45.0 | 27.0 / 36.3 |
-| CRITIC without the tool | 17.0 / not reported | 40.0 / not reported | 33.0 / not reported |
+| CRITIC without the tool | 17.0 / no paper number | 40.0 / no paper number | 33.0 / no paper number |
 | CRITIC | 18.0 / 20.7 | 39.0 / 45.3 | 33.5 / 41.0 |
 | CRITIC* (best case) | 22.0 / 24.3 | 46.5 / 51.3 | 45.0 / 55.3 |
 | CRITIC gain over PoT | +1.5 / +2.0 | -4.0 / +0.3 | +6.5 / +4.7 |
