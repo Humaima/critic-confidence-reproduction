@@ -24,7 +24,7 @@ The official CRITIC code is [microsoft/ProphetNet/CRITIC](https://github.com/mic
 | 2 | Loading the datasets, checking answers, metrics, tests | done (Member 2) |
 | 3 | E1 Vanilla and E2 Program-of-Thought (PoT) on all 3 datasets | done (200 questions each) |
 | 4 | E3 CRITIC without the tool and E4 CRITIC on all 3 datasets | done (200 questions each) |
-| 5 | The confidence gate (our contribution) | in progress |
+| 5 | The confidence gate (our contribution), E5 on all 3 datasets | done (200 questions each) |
 
 The full story of every run, and every place where we did something differently from the paper, is in [`reports/reproduction_notes.md`](reports/reproduction_notes.md). The results tables are in [`results/tables/README.md`](results/tables/README.md).
 
@@ -41,6 +41,8 @@ Accuracy in %. Paper numbers are in brackets (CRITIC Appendix D.5, Table 9, LLaM
 | CRITIC* (best case, uses the right answer) | 22.0 (24.3) | 46.5 (51.3) | 45.0 (55.3) |
 | Change from PoT to CRITIC | +1.5 (+2.0) | -4.0 (+0.3) | +6.5 (+4.7) |
 | Right answers that CRITIC broke | 5 of 33 (15%) | 10 of 86 (12%) | 16 of 54 (30%) |
+| **E5 CRITIC + confidence gate (ours)** | **18.5** (no paper number) | **44.0** (no paper number) | **31.5** (no paper number) |
+| Right answers that E5 broke | 0 of 33 (0%) | 0 of 86 (0%) | 0 of 54 (0%) |
 
 In short:
 
@@ -48,6 +50,7 @@ In short:
 - CRITIC's gain over PoT is close to the paper on GSM8K and TabMWP. On SVAMP it lost 4 points where the paper gained 0.3.
 - On every dataset CRITIC broke 12-30% of the answers that were already right. That is the problem the Phase 5 gate goes after.
 - The CRITIC* row shows how much better CRITIC could be if it always kept the right answer when it found one.
+- E5 is CRITIC with our confidence gate (margin 0.1, chosen on separate dev questions). It broke no right answers on any dataset. Against E4 it is +0.5 on GSM8K, +5.0 on SVAMP (the only clear change, p = 0.006) and -2.0 on TabMWP, where the gate also blocked many good fixes. Details in Table E of [`results/tables/README.md`](results/tables/README.md).
 
 ## Folders and files
 
