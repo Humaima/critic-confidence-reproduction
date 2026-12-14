@@ -6,7 +6,7 @@ How to read these tables:
 - Answers are checked with the CRITIC repo's own rules (`src/evaluation/critic_eval.py`, plus `answers_match` for TabMWP).
 - Paper numbers come from the CRITIC paper, Appendix D.5, **Table 9 (LLaMA-2-7B)**, on the full test sets.
 - With 200 questions a single score can be off by chance by about ±5 points near 17% and ±7 points near 45%.
-- "-" means the paper does not report it. "Phase 5" means it will be filled in by the confidence gate experiments.
+- "-" means the paper does not report it. Our contribution, the confidence gate (E5), is in Tables B, D and E.
 
 A note on the paper: its main math table (**Table 2**) uses the much bigger LLaMA-2-**70B** (PoT 59.3 / 82.0 / 59.0, CRITIC 62.3 / 84.7 / 75.0, CRITIC* 72.0 / 91.3 / 92.0 for GSM8K / SVAMP / TabMWP; checked on 2026-12-03). We reproduce the **7B** numbers from Table 9, as planned. The paper has **no "CRITIC without tool" number for any LLaMA-2 model**. Table 2 only has it for Text-Davinci-003 and ChatGPT: without the tool, Text-Davinci-003 falls below PoT on GSM8K (68.3 vs 70.1) and ChatGPT gains less (77.0 vs 78.2). So our E3 column has nothing to compare against.
 
@@ -30,9 +30,12 @@ Change from PoT (ours / paper):
 
 | Dataset | Original CRITIC | Confidence-aware CRITIC | Improvement |
 | --- | --- | --- | --- |
-| GSM8K | 18.0 | Phase 5 | Phase 5 |
-| SVAMP | 39.0 | Phase 5 | Phase 5 |
-| TabMWP | 33.5 | Phase 5 | Phase 5 |
+| GSM8K | 18.0 | 18.5 | +0.5 (8 won, 7 lost, p = 1.00) |
+| SVAMP | 39.0 | **44.0** | **+5.0** (11 won, 1 lost, p = 0.006) |
+| TabMWP | 33.5 | 31.5 | -2.0 (20 won, 24 lost, p = 0.65) |
+| Mean | 30.2 | 31.3 | +1.2 |
+
+Confidence-aware CRITIC (E5) is CRITIC with the confidence gate at margin 0.1, chosen on dev questions only (Table D). "Won" means right with the gate and wrong without it; "lost" is the other way round. Only the SVAMP gain is clear; the other two are within chance. The gate broke **no** right answers on any dataset (CRITIC broke 5, 10 and 16). Details in Table E.
 
 ## Table C: What CRITIC did to each answer
 
@@ -69,7 +72,7 @@ Change from PoT (ours / paper):
 | Tokens per question | 28,505 | 15,099 | 20,367 |
 | Seconds per question | 127.8 | 54.0 | 72.6 |
 
-The Phase 5 gate will add a third column group here, "Proposed method", with accepted and rejected changes.
+CRITIC with the confidence gate (E5) is in Table E, with the same metrics plus the accepted and rejected changes.
 
 ## Accuracy after each round (round 0 = PoT)
 
@@ -126,6 +129,44 @@ What I take from it:
 - At 0.1 no right answer is broken on dev (regression 0%, plain CRITIC: 16-28%), and SVAMP goes from 38.5 to 44.0.
 - But the gate keeps only 4-8% of the answer changes. The crash-fix-only rule, which uses no confidence at all, is almost as good (1, 1 and 2 questions fewer). The confidence score is weak (AUROC 0.59-0.65), so most of the gain comes from blocking changes.
 - These numbers come from a replay, so they are an estimate. The number I report is a real gated run on the test questions (Table E, step 5.5).
+- **Second estimator (step 4).** I also scored the dev files with a yes/no prompt (`prompts/confidence/yesno.md`, files `*_conf_yesno.jsonl`). Its AUROC was 0.689 / 0.616 / 0.561 (mean 0.622 vs 0.619), and its best shared margin (0.02) gave the same mean dev accuracy (33.67). My rule, fixed before the run, needed +0.03 AUROC and no loss in accuracy, so I kept the options estimator with margin 0.1 (`results/tables/final_gate_choice.json`).
+
+## Table E: CRITIC with the confidence gate (E5) on the test questions
+
+This is the result I report for the gate. It is a real gated CRITIC run (notebook `06_phase5_gated_test.ipynb`, 2026-12-13/14) on the same 200 test questions and the same PoT answers as E4, with the same settings (4 rounds, temperature 0.5, `_r4k` prompts). The only difference from E4 is the gate: options estimator (A/B/C/D), margin 0.1, both chosen on dev before this run (`results/tables/final_gate_choice.json`). The files are in `results/test/`.
+
+| Metric | GSM8K | SVAMP | TabMWP |
+| --- | --- | --- | --- |
+| PoT (start) | 16.5 | 43.0 | 27.0 |
+| E4 plain CRITIC | 18.0 | 39.0 | **33.5** |
+| Crash-fix only (estimate, no confidence) | 16.5 | 43.0 | 32.0 |
+| **E5 CRITIC + gate** | **18.5** | **44.0** | 31.5 |
+| E5 CRITIC* (best case) | 18.5 | 44.5 | 33.0 |
+| Fixed (wrong -> right), E4 / E5 | 8 / 4 | 2 / 2 | 29 / 9 |
+| Broken (right -> wrong), E4 / E5 | 5 / **0** | 10 / **0** | 16 / **0** |
+| Regression rate, E4 / E5 | 15.2% / **0%** | 11.6% / **0%** | 29.6% / **0%** |
+| E5 vs E4 (won / lost, sign test p) | 8 / 7, p = 1.00 | 11 / 1, p = 0.006 | 20 / 24, p = 0.65 |
+| E5 vs PoT (fixed / broken, sign test p) | 4 / 0, p = 0.13 | 2 / 0, p = 0.50 | 9 / 0, p = 0.004 |
+| Gate: changes accepted / rejected | 18 / 223 | 8 / 83 | 54 / 431 |
+| Rounds where the code changed | 67.8% | 60.9% | 82.2% |
+| Tokens per question | 26,178 | 15,597 | 21,000 |
+| Seconds per question | 120.5 | 52.8 | 77.5 |
+
+"Crash-fix only" keeps a new program only when it fixes a program that crashed; it uses no confidence. It is replayed on the E4 test files, so it is an estimate. "Accepted / rejected" counts every change of code except those that kept the same answer.
+
+**Did the confidence pick the right changes?** These are the decisions made by the margin rule, that is, changes to a different answer between two programs that both ran:
+
+| Proposed new answer | GSM8K | SVAMP | TabMWP |
+| --- | --- | --- | --- |
+| Right: accepted | 2 of 12 (17%) | 3 of 5 (60%) | 5 of 42 (12%) |
+| Wrong: accepted | 9 of 142 (6%) | 5 of 65 (8%) | 23 of 142 (16%) |
+
+What I take from it:
+- **The gate stops CRITIC from breaking right answers.** 0 broken on all three datasets, against 5, 10 and 16 for plain CRITIC. This is the main claim of the project, and it holds on test.
+- **Accuracy goes up only where CRITIC used to hurt.** SVAMP: 39.0 -> 44.0 (p = 0.006), back above PoT. GSM8K: +0.5, within chance.
+- **On TabMWP the gate costs accuracy** (33.5 -> 31.5, within chance). Plain CRITIC fixes many TabMWP answers (29), and the gate blocked most of these good fixes too: it kept only 9. Here the confidence does not separate right from wrong at all: it accepted right answers less often (12%) than wrong ones (16%). Dev showed the same warning: TabMWP had the weakest confidence (AUROC 0.587).
+- **The confidence adds little over the simple rule.** Against crash-fix only, E5 is +2.0, +1.0 and -0.5 points. On GSM8K and SVAMP the confidence does prefer right answers (17% vs 6%, 60% vs 8%), but there are few right proposals to keep.
+- **Next step:** a better confidence signal is what would let the gate keep TabMWP's good fixes. The yes/no prompt I tried on dev was no better (Table D).
 
 ## Test questions that also appear in the prompts
 

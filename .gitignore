@@ -7,3 +7,5 @@ results/raw/*.jsonl
 __pycache__/
 *.pyc
 .pytest_cache/
+# downloaded Kaggle result zips (their contents are copied into results/)
+*.zip
